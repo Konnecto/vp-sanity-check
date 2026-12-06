@@ -1,6 +1,6 @@
 ---
 name: vp-sanity
-description: Run the monthly Vantage Point sanity checks for one priority (e.g. "/vp-sanity p0") the day before that priority's release, and return a CSV of flagged use cases. Reads staging Mongo only; never touches production.
+description: Run the monthly Vantage Point sanity checks for one priority (e.g. "/vp-sanity p0") the day before that priority's release, and publish one workbook per priority (a tab per use case) to Google Drive. Reads staging Mongo only; never touches production.
 ---
 
 # VP monthly sanity check
@@ -83,40 +83,41 @@ entry.
 
 ## 4. Publish to Google Drive
 
-Before the first Drive or Sheets call, load the `google-workspace` skill. Every report sheet has the columns Check,
-Finding, Article, Threshold, Details, Found by, **Status**, **Comments**. Ori and Ayelet use Status (`TO DO`,
-`IN PROGRESS`, `FIXED`, `APPROVED`; `config.STATUSES`) and Comments, so never lose what they wrote.
+Before the first Drive or Sheets call, load the `google-workspace` skill.
 
-1. **Folders.** "VP Sanity Checks" (`DRIVE_ROOT_FOLDER` in `vp_sanity/config.py`) holds one subfolder per priority;
-   their ids are in `DRIVE_PRIORITY_FOLDERS`. If one is missing (search `title = 'P<N>' and parentId = '<root id>'`),
-   create it under the root and add its id to `config.py`.
-2. **Existing sheets first.** For each use case, search its priority folder for a sheet titled
-   `<Mon YYYY> - <dashboard>` (a re-run for the same month). For each one found, read `'Flags'!A:H` and save all
-   of them to `runs/<period>-p<N>/keep.json` as `{"<use_case_id>": <the values array>}`.
-3. **Build the reports:**
+Each priority gets **one workbook per month** in its Drive folder, titled `<Mon YYYY> - P<N> sanity checks`: a
+`Summary` tab (each use case linked to its tab, with live counts of flags per Status), then one tab per use case
+named after its dashboard. Each use case tab has the columns Check, Finding, Article, Threshold, Details, Found by,
+**Status**, **Comments**. Ori and Ayelet use Status (`TO DO`, `IN PROGRESS`, `FIXED`, `APPROVED`) and Comments, so
+never lose what they wrote.
+
+1. **Folder.** "VP Sanity Checks" (`DRIVE_ROOT_FOLDER` in `vp_sanity/config.py`) holds one subfolder per priority
+   (`DRIVE_PRIORITY_FOLDERS`). If one is missing (search `title = 'P<N>' and parentId = '<root id>'`), create it under
+   the root and add its id to `config.py`.
+2. **Find or create the workbook.** Search the priority folder for a spreadsheet with exactly the workbook title.
+   - Not there: Drive `create_file` with `contentMimeType: application/vnd.google-apps.spreadsheet`,
+     `parentId` = the folder, `title` = the workbook title (no content).
+   - There (a re-run for the same month): read every use case tab's `A:H` with `get_values` and save them to
+     `runs/<period>-p<N>/keep.json` as `{"<tab title>": <values array>}`.
+   - Either way, read its tabs with `get_spreadsheet` (`fields: ["sheets.properties"]`) and note **every** `sheetId`.
+3. **Build the batch:**
 
    ```
-   .venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period> [--keep runs/<period>-p<N>/keep.json]
+   .venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period> \
+       --existing-sheet-ids <all sheetIds, comma-separated> [--keep runs/<period>-p<N>/keep.json]
    ```
 
-   It writes `sheets/<use_case_id>.csv` and `sheets/index.json` (sheet title, priority folder, flag count). New rows
-   get Status `TO DO`; rows still flagged since the last run keep their Status and Comments. Use cases with no flags
-   get a "No flags" row.
-4. **Existing sheet:** clear `'Flags'!A2:H` and write the new rows (from the CSV, without its header) with
-   `update_values`, so the link stays the same. Never create a second sheet with the same title.
-   **New sheet:** Drive `create_file` with `contentMimeType: text/csv`, `parentId` = the priority folder, `title` =
-   `sheet_title`, and the CSV as a file reference (`sha256:<hash>:<absolute path>`).
-5. **Format** new sheets, and old ones still in an older layout, with one `update_spreadsheet` batch (read the tab's
-   `sheetId` first): tab named `Flags`; freeze row 1; bold header with a light fill; wrap with top alignment; column
-   widths 190/260/320/170/420/110/130/300 px; a basic filter over A:H; on G2:G1000 a dropdown
-   (`setDataValidation`, `ONE_OF_LIST` of the four statuses, strict, `showCustomUi`); conditional fills on G2:G1000:
-   `TO DO` light red, `IN PROGRESS` light yellow, `FIXED` light blue, `APPROVED` light green.
-6. **Verify:** read `'Flags'!A:H`; the row count must match the entry's flags (or the single "No flags" row), and
-   kept statuses and comments must be there.
+   It writes `sheets/P<N>.batch.json` (and `sheets/workbooks.json`). New rows get Status `TO DO`; rows still flagged
+   since the last run keep their Status and Comments. Use cases with no flags get a "No flags" row.
+4. **Apply it** with one `update_spreadsheet` call whose `requests` is the content of `P<N>.batch.json`, unchanged.
+   It adds the Summary and the use case tabs with their values, formatting, Status dropdown and colours, then deletes
+   the old tabs, so the file and its link stay the same. Never create a second workbook with the same title.
+5. **Verify:** `get_spreadsheet` shows `Summary` plus one tab per use case; read `'Summary'!A:G` (the counts must
+   match each tab's flags) and spot-check one use case tab.
 
 ## 5. Hand back
 
 Reply with: the tab and period used, how many use cases were checked and how many have flags, a short table of flag
 counts per check, the use cases that need attention first (data missing, AI change, top-up, off-topic sites or
-queries), anything from `summary.json` notes, and a link to the priority folder and to each sheet with flags.
+queries), anything from `summary.json` notes, and a link to the priority's workbook.
 Keep it short; the sheets hold the detail.

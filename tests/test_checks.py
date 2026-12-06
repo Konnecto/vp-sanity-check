@@ -211,42 +211,55 @@ class StagingOnlyTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
-    def test_one_file_per_use_case_with_titles(self):
-        import csv, json, tempfile
+    def build(self, flags, use_cases, previous=None, existing=None):
+        import json, tempfile
         from pathlib import Path
-        from vp_sanity.report import build_reports
+        from vp_sanity.report import build_workbooks
 
+        with tempfile.TemporaryDirectory() as tmp:
+            books = build_workbooks(flags, use_cases, "2026-11-01", Path(tmp), previous, existing, id_base=500)
+            batches = {book["priority_folder"]: json.loads(Path(book["batch_file"]).read_text()) for book in books}
+        return books, batches
+
+    @staticmethod
+    def tab_values(batch, sheet_id):
+        cells = next(r["updateCells"] for r in batch if "updateCells" in r and r["updateCells"]["start"]["sheetId"] == sheet_id)
+        return [[list(c["userEnteredValue"].values())[0] for c in row["values"]] for row in cells["rows"]]
+
+    def test_one_workbook_per_priority_with_a_tab_per_use_case(self):
         flags = [
             {"use_case_id": "a1", "check": config.TOP_UP, "value": "1 row", "threshold": "any", "details": "x", "source": "script"},
             {"use_case_id": "a1", "check": config.AI_CHANGE, "value": "1 -> 2", "threshold": "t", "details": "y", "source": "script"},
         ]
         use_cases = [
             {"use_case_id": "a1", "dashboard": "Adobe", "priority": "0"},
-            {"use_case_id": "b2", "dashboard": "Saatva", "priority": "0"},
+            {"use_case_id": "b2", "dashboard": "Adobe (US) [For CS only]", "priority": "0"},
+            {"use_case_id": "c3", "dashboard": "Saatva", "priority": "1"},
         ]
-        with tempfile.TemporaryDirectory() as tmp:
-            index = build_reports(flags, use_cases, "2026-11-01", Path(tmp))
-            self.assertEqual([e["sheet_title"] for e in index], ["Nov 2026 - Adobe", "Nov 2026 - Saatva"])
-            self.assertEqual({e["priority_folder"] for e in index}, {"P0"})
-            rows = list(csv.reader(open(Path(tmp) / "a1.csv")))
-            self.assertEqual([row[0] for row in rows[1:]], ["AI commission change", "Top-up rows"])  # money first
-            self.assertEqual(list(csv.reader(open(Path(tmp) / "b2.csv")))[1][0], "No flags")
-            self.assertTrue(json.loads((Path(tmp) / "index.json").read_text()))
-            self.assertEqual(rows[0][-2:], ["Status", "Comments"])
-            self.assertEqual({row[6] for row in rows[1:]}, {"TO DO"})
+        books, batches = self.build(flags, use_cases, existing=[0])
+        self.assertEqual([b["workbook_title"] for b in books], ["Nov 2026 - P0 sanity checks", "Nov 2026 - P1 sanity checks"])
+        p0 = books[0]
+        self.assertEqual([t["tab_title"] for t in p0["tabs"]], ["Adobe", "Adobe (US) (For CS only)"])
+        added = [r["addSheet"]["properties"]["title"] for r in batches["P0"] if "addSheet" in r]
+        self.assertEqual(added, ["Adobe", "Adobe (US) (For CS only)", "Summary"])
+        self.assertEqual(batches["P0"][-1], {"deleteSheet": {"sheetId": 0}})
+        rows = self.tab_values(batches["P0"], p0["tabs"][0]["sheet_id"])
+        self.assertEqual([row[0] for row in rows[1:]], ["AI commission change", "Top-up rows"])  # money first
+        self.assertEqual({row[6] for row in rows[1:]}, {"TO DO"})
+        self.assertEqual(self.tab_values(batches["P0"], p0["tabs"][1]["sheet_id"])[1][0], "No flags")
+        summary = self.tab_values(batches["P0"], p0["summary_sheet_id"])
+        self.assertTrue(summary[1][0].startswith('=HYPERLINK("#gid='))
+        self.assertIn("COUNTIF('Adobe'!G2:G1000, \"TO DO\")", summary[1][3])
 
     def test_rerun_keeps_status_and_comments(self):
-        import csv, tempfile
-        from pathlib import Path
-        from vp_sanity.report import HEADER, build_reports
+        from vp_sanity.report import HEADER
 
-        published = {"a1": [HEADER, ["Zero-click vs last-click", "petapixel: 457 AI / 18 last-click = 25.4x", "", "", "", "Automated", "APPROVED", "known review site"]]}
+        published = {"Adobe": [HEADER, ["Zero-click vs last-click", "petapixel: 457 AI / 18 last-click = 25.4x", "", "", "", "Automated", "APPROVED", "known review site"]]}
         flags = [
             {"use_case_id": "a1", "check": config.ZERO_VS_LAST_CLICK, "value": "petapixel: 470 AI / 18 last-click = 26.1x", "threshold": "t", "details": "d", "source": "script"},
             {"use_case_id": "a1", "check": config.TOP_UP, "value": "1 row", "threshold": "any", "details": "x", "source": "script"},
         ]
-        with tempfile.TemporaryDirectory() as tmp:
-            build_reports(flags, [{"use_case_id": "a1", "dashboard": "Adobe", "priority": "0"}], "2026-11-01", Path(tmp), published)
-            rows = {row[0]: row for row in csv.reader(open(Path(tmp) / "a1.csv"))}
-            self.assertEqual(rows["Zero-click vs last-click"][6:], ["APPROVED", "known review site"])
-            self.assertEqual(rows["Top-up rows"][6:], ["TO DO", ""])
+        books, batches = self.build(flags, [{"use_case_id": "a1", "dashboard": "Adobe", "priority": "0"}], previous=published)
+        rows = {row[0]: row for row in self.tab_values(batches["P0"], books[0]["tabs"][0]["sheet_id"])}
+        self.assertEqual(rows["Zero-click vs last-click"][6:], ["APPROVED", "known review site"])
+        self.assertEqual(rows["Top-up rows"][6:], ["TO DO", ""])

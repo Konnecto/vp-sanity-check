@@ -1,7 +1,7 @@
 # vp-sanity-check
 
 Monthly sanity checks on refreshed Vantage Point reports, run per priority the day before that priority's release
-(P0 on the 11th for release on the 12th). It returns a CSV with one row per flag. **Staging only, read-only**: it connects to the staging
+(P0 on the 11th for release on the 12th). It publishes one Google Sheets workbook per priority, with a tab per use case. **Staging only, read-only**: it connects to the staging
 Titan database alone, runs only `find` and `aggregate`, and refuses a connection string that points at a production
 database.
 
@@ -16,9 +16,9 @@ In Claude Code, from this folder:
 ```
 
 The agent reads the newest "Data Refresh - Advertiser Clients" tab of the refresh sheet, runs the automated checks,
-reviews the top sites and queries for relevance, and publishes one Google Sheet per use case to the
+reviews the top sites and queries for relevance, and publishes one workbook per priority (a tab per use case) to the
 [VP Sanity Checks](https://drive.google.com/drive/folders/1mFXVsuM31j2107s12d1rnd85LFUz1F1L) Drive folder, in the
-priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
+priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - P<N> sanity checks`.
 
 ## Setup
 
@@ -55,15 +55,17 @@ Gilt" bills both brands together, so their client shares, last-click conversions
 
 ## Reports
 
-One sheet per use case with columns Check, Finding, Article, Threshold, Details, Found by, Status, Comments. Status is
-a dropdown (`TO DO`, `IN PROGRESS`, `FIXED`, `APPROVED`) for the analysts' review; a re-run of the same month keeps the
-Status and Comments of rows that are still flagged.
+One workbook per priority and month in the priority's Drive folder, `<Mon YYYY> - P<N> sanity checks`: a `Summary` tab
+(each use case linked, with live counts per Status), then a tab per use case with the columns Check, Finding, Article,
+Threshold, Details, Found by, Status, Comments. Status is a dropdown (`TO DO`, `IN PROGRESS`, `FIXED`, `APPROVED`) for
+the analysts' review; a re-run of the same month rebuilds the same workbook and keeps the Status and Comments of rows
+that are still flagged.
 
 ## Develop
 
 `python3 -m unittest -v` runs the logic tests on hand-made reports (no Mongo needed).
 
-One report file per use case from a run's flags (what the agent uploads):
+The workbook batch from a run's flags (what the agent sends to Sheets):
 
 ```
 .venv/bin/python -m vp_sanity.report --flags runs/2026-11-01-p0/flags_final.csv --period 2026-11-01
