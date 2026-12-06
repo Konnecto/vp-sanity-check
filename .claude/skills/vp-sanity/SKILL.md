@@ -48,20 +48,24 @@ Read `relevance_input.json`. For each entry (one per use case and client), use `
 - `top_sites` (top 20 by share of credit) → check `top_sites_relevance`.
 - `top_queries` (top 30 by attributed sessions) → check `top_queries_relevance`.
 
-Flag a site or query only when it is:
+**Top sites: flag only off-topic sites**, ones with no connection to the use case's topic (a finance site in a
+fashion use case; a career-advice site in a design-software use case). Do **not** flag a site for being ambiguous,
+for being the client's own domain, or because you are unsure. Reference sites (Wikipedia, Britannica), brand sites,
+marketplaces, social platforms and retailers that sell in the category are valid AI Overview sources: never flag
+them. Use `threshold` = `off-topic`.
 
-- **Off-topic:** unrelated to the category (a finance site in a fashion use case; a query about a different product
-  that matched a keyword inside another word, such as "ipad" in a fashion use case).
+**Top queries: flag a query when it is:**
+
+- **Off-topic:** unrelated to the category (a query about a different product that matched a keyword inside another
+  word, such as "ipad" in a fashion use case).
 - **Ambiguous:** a brand or product word with a common other meaning, where the query may not be about the category
   ("monsoon" the weather, "canada goose" the bird).
-- **The client's own domain** taking credit: flag it, with "check: may be valid" in details.
 
-Do **not** flag reference sites (Wikipedia, Britannica), brand sites, marketplaces or retailers that sell in the
-category: they are valid AI Overview sources. When unsure, flag and say so in details.
+When unsure about a query, flag it and start its details with "Unsure:". Use `threshold` = `off-topic or ambiguous`.
 
-Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site or query, same columns, with `source` = `agent`, `value` = the site
-or query (plus its share or sessions), `threshold` = `off-topic, ambiguous or own domain`, `details` = one short
-reason. Copy `priority`, `use_case_id`, `use_case_name`, `client_name`, `staging_report_id` and `previous_report_id` from the entry.
+Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site or query, same columns, with
+`source` = `agent`, `value` = the site or query (plus its share or sessions), the `threshold` above, and `details` =
+one short reason. Copy `priority`, `use_case_id`, `use_case_name`, `client_name`, `staging_report_id` and `previous_report_id` from the entry.
 
 ## 4. Publish to Google Drive
 
