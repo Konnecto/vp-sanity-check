@@ -119,9 +119,19 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue({config.CONCENTRATION_QUERY, config.MIN_QUERIES, config.MIN_SESSIONS} <= found)
 
     def test_zero_vs_last_click(self):
-        found = self.run_case(report(), now_cards=cards(last_click=10))  # 600 AI > 10 x 10
-        self.assertEqual({flag.check for flag in found if flag.check == config.ZERO_VS_LAST_CLICK}, {config.ZERO_VS_LAST_CLICK})
-        self.assertEqual(len([f for f in found if f.check == config.ZERO_VS_LAST_CLICK]), 2)
+        def zero_flags(found):
+            return sorted(flag.value.split(":")[0] for flag in found if flag.check == config.ZERO_VS_LAST_CLICK)
+
+        # Same ratio for both publishers and fewer than 3 ratios: nothing, however high the ratio.
+        self.assertEqual(zero_flags(self.run_case(report(), now_cards=cards(last_click=1))), [])
+        # 0 last-click is always flagged.
+        no_clicks = [Card("pubA", None, 1000, 0, False), Card("pubB", None, 1000, 100, False)]
+        self.assertEqual(zero_flags(self.run_case(report(), now_cards=no_clicks)), ["pubA"])
+        # Ratios 1, 1, 1, 10: only the one far above the median (1x) is flagged.
+        table = [{"affiliate": f"pub{i}", "soft_affiliation_share": 0.25, "is_affiliate": True} for i in "ABCD"]
+        current = report(table=table, per_client={f"pub{i}": 0.1 for i in "ABCD"})
+        mixed = [Card(f"pub{i}", None, 100, lc, False) for i, lc in zip("ABCD", [10, 10, 10, 1])]
+        self.assertEqual(zero_flags(self.run_case(current, now_cards=mixed)), ["pubD"])
 
     def test_top_up(self):
         current = report()

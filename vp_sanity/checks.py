@@ -6,6 +6,7 @@ what it reads.
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
@@ -231,22 +232,43 @@ def check_minimum_sessions(case: CaseData) -> List[Flag]:
 
 
 def check_zero_vs_last_click(case: CaseData) -> List[Flag]:
+    """Flag billed publishers with AI and 0 last-click, and those whose AI / last-click ratio is an outlier.
+
+    A ratio above 1 is normal (a site cited in AI Overviews more than it sells), so the test is against the use
+    case's median ratio, not against a fixed limit.
+    """
     ai = case.ai_current
     if not ai:
         return []
+    billed = [row for row in ai.publisher_rows if row.in_payload]
     flags = []
-    for row in ai.publisher_rows:
-        if not row.in_payload:
-            continue
-        cap = row.last_click * ai.index
-        if row.ai <= cap:
-            continue
+    for row in billed:
         if row.last_click <= 0:
-            value, why = f"{row.affiliate}: {row.ai:,} AI, 0 last-click", "AI commissions with no last-click conversions."
-        else:
-            value = f"{row.affiliate}: {row.ai:,} AI > {row.last_click:,.0f} x {ai.index:.2f}"
-            why = f"AI is {row.ai / row.last_click:.1f}x last-click conversions, above the index ({ai.index:.2f})."
-        flags.append(Flag(config.ZERO_VS_LAST_CLICK, value, "AI > last-click x zero-click index", why))
+            flags.append(
+                Flag(
+                    config.ZERO_VS_LAST_CLICK,
+                    f"{row.affiliate}: {row.ai:,} AI, 0 last-click",
+                    "AI with 0 last-click",
+                    "AI commissions with no last-click conversions.",
+                )
+            )
+    ratios = {row.affiliate: row.ai / row.last_click for row in billed if row.last_click > 0}
+    if len(ratios) < config.ZERO_VS_LAST_CLICK_MIN_PUBLISHERS:
+        return flags
+    median = statistics.median(ratios.values())
+    limit = median * config.ZERO_VS_LAST_CLICK_MEDIAN_MULTIPLE
+    for row in billed:
+        ratio = ratios.get(row.affiliate)
+        if ratio is None or ratio <= limit:
+            continue
+        flags.append(
+            Flag(
+                config.ZERO_VS_LAST_CLICK,
+                f"{row.affiliate}: {row.ai:,} AI / {row.last_click:,.0f} last-click = {ratio:.1f}x",
+                f"> {config.ZERO_VS_LAST_CLICK_MEDIAN_MULTIPLE:g} x median ratio ({median:.1f}x)",
+                f"AI is {ratio:.1f}x last-click conversions, {ratio / median:.1f}x the use case median of {median:.1f}x.",
+            )
+        )
     return flags
 
 

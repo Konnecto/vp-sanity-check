@@ -39,7 +39,7 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
 | `concentration_query` | One query's share of the client's attributed sessions (proxy for AI) | > 40% |
 | `minimum_queries` | Distinct queries left in the report | < 15 |
 | `minimum_sessions` | Client attributed sessions behind the AI commissions | <= 3 |
-| `zero_vs_last_click` | Publisher AI commissions above last-click conversions x zero-click index, or AI with 0 last-click | per publisher |
+| `zero_vs_last_click` | Publisher with AI commissions and 0 last-click, or an AI / last-click ratio far above the use case median | 0 last-click, or > 3x median ratio |
 | `top_up_rows` | Any `top_up: true` row | any |
 | `repeat_articles` | Top 20 gap articles also in last month's report | > 50% |
 | `market_share_dominant` | One competitor's zero-click market share | > 70% |

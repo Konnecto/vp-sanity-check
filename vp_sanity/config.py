@@ -38,6 +38,11 @@ CONCENTRATION_PUBLISHER_SHARE = 0.50  # one publisher's share of AI commissions
 MIN_QUERIES_COUNT = 15  # flag below this many surviving queries
 MIN_SESSIONS_COUNT = 3  # flag when the client's AI rests on this many sessions or fewer
 
+# Zero-click vs last-click: a publisher's AI / last-click ratio above this many times the use case's median ratio.
+# Publishers with AI commissions and 0 last-click are always flagged. Fewer ratios than the minimum: no median test.
+ZERO_VS_LAST_CLICK_MEDIAN_MULTIPLE = 3.0
+ZERO_VS_LAST_CLICK_MIN_PUBLISHERS = 3
+
 # Repeat articles: share of the top N gap articles that were also in last month's report.
 REPEAT_ARTICLES_TOP_N = 20
 REPEAT_ARTICLES_SHARE = 0.50
