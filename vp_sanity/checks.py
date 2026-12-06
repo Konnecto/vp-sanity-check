@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlsplit
 
 from . import config
-from .ai import AiResult, norm
+from .ai import AiResult, client_keys, norm
 
 
 @dataclass
@@ -27,12 +27,18 @@ class Flag:
 class CaseData:
     """One client's report in a use case: this month's staging report against last month's staging report."""
 
-    client_name: str
+    client_name: str  # for display; several brands billed together read "Rue La La & Gilt"
     current: Dict
     ai_current: Optional[AiResult]
     previous: Optional[Dict] = None
     ai_previous: Optional[AiResult] = None
     notes: List[str] = field(default_factory=list)
+    # Every name the client goes by in the report: brand names and their domain labels. Empty: client_name alone.
+    client_names: List[str] = field(default_factory=list)
+
+    @property
+    def keys(self) -> set:
+        return client_keys(self.client_names or [self.client_name])
 
 
 def pct(value: float, digits: int = 1) -> str:
@@ -46,12 +52,12 @@ def signed_pct(value: float) -> str:
 # ---------- per-query data ----------
 
 
-def query_stats(report: Dict, client_name: str) -> Optional[List[Dict]]:
+def query_stats(report: Dict, clients) -> Optional[List[Dict]]:
     """Per query: total and client attributed sessions. None when the report has no per-query results."""
     per_query = report.get("url_competitor_clickless_affiliations_per_query")
     if per_query is None:
         return None
-    client_key = norm(client_name)
+    keys = client_keys(clients)
     stats: Dict[str, Dict] = {}
     for entry in per_query:
         query = (entry.get("query") or "").strip()
@@ -61,7 +67,7 @@ def query_stats(report: Dict, client_name: str) -> Optional[List[Dict]]:
         for result in entry.get("results") or []:
             sessions = float(result.get("attributed_sessions") or 0)
             row["sessions"] += sessions
-            if norm(result.get("competitor")) == client_key:
+            if norm(result.get("competitor")) in keys:
                 row["client_sessions"] += sessions
     return sorted(stats.values(), key=lambda row: row["sessions"], reverse=True)
 
@@ -177,7 +183,7 @@ def check_concentration(case: CaseData) -> List[Flag]:
                     f"{top.affiliate} earns {top.ai:,} of {ai.sum_ai:,} AI commissions.",
                 )
             )
-    stats = query_stats(case.current, case.client_name)
+    stats = query_stats(case.current, case.keys)
     client_total = sum(row["client_sessions"] for row in stats or [])
     if stats and client_total > 0:
         top_query = max(stats, key=lambda row: row["client_sessions"])
@@ -196,7 +202,7 @@ def check_concentration(case: CaseData) -> List[Flag]:
 
 
 def check_minimum_queries(case: CaseData) -> List[Flag]:
-    stats = query_stats(case.current, case.client_name)
+    stats = query_stats(case.current, case.keys)
     if stats is None:
         count, source = len(case.current.get("top_searches") or []), "top_searches"
     else:
@@ -214,7 +220,7 @@ def check_minimum_queries(case: CaseData) -> List[Flag]:
 
 
 def check_minimum_sessions(case: CaseData) -> List[Flag]:
-    stats = query_stats(case.current, case.client_name)
+    stats = query_stats(case.current, case.keys)
     if stats is None or not case.ai_current or case.ai_current.sum_ai <= 0:
         return []
     client_total = sum(row["client_sessions"] for row in stats)
@@ -357,9 +363,11 @@ def check_market_share(case: CaseData) -> List[Flag]:
             )
     if case.previous and now:
         before = market_shares(case.previous)
-        client_key = norm(case.client_name)
-        client_now = next((value for name, value in now.items() if norm(name) == client_key), None)
-        client_before = next((value for name, value in before.items() if norm(name) == client_key), None)
+        keys = case.keys
+        mine_now = [value for name, value in now.items() if norm(name) in keys]
+        mine_before = [value for name, value in before.items() if norm(name) in keys]
+        client_now = sum(mine_now) if mine_now else None
+        client_before = sum(mine_before) if mine_before else None
         if client_now is not None and client_before:
             change = client_now / client_before - 1
             if abs(change) > config.MARKET_SHARE_CLIENT_RELATIVE_CHANGE:
@@ -404,7 +412,7 @@ def relevance_input(case: CaseData, use_case: Optional[Dict]) -> Dict:
         key=lambda item: float(item.get("soft_affiliation_share") or 0),
         reverse=True,
     )[: config.TOP_SITES_N]
-    stats = query_stats(case.current, case.client_name)
+    stats = query_stats(case.current, case.keys)
     if stats is None:
         queries = [{"query": query} for query in (case.current.get("top_searches") or [])[: config.TOP_QUERIES_N]]
     else:

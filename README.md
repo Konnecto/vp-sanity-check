@@ -48,7 +48,9 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
 
 "This month" is the staging report for the period; "last month" is the staging report for the period before.
 Both come from staging, so a change made in prod after release (a manual fix, a top-up) is not seen.
-AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_sanity/ai.py`). Thresholds live in
+AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_sanity/ai.py`).
+**The client** is every use case competitor named in the dashboard name, plus the report's `client_name`: "Rue La La &
+Gilt" bills both brands together, so their client shares, last-click conversions, sessions and market shares are added. Thresholds live in
 `vp_sanity/config.py`.
 
 ## Develop

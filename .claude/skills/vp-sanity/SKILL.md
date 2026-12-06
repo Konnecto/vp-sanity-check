@@ -37,6 +37,10 @@ month's staging report with last month's staging report. Never print, log or ech
 stop and ask the user to add it. Never connect to production, never use any other connection string from that
 `.env`, and never query Mongo outside this script.
 
+The client is every use case competitor named in the dashboard name plus the report's client, added together
+(the "Rue La La & Gilt" dashboard bills both brands). `summary.json` notes when this differs from the report's client;
+if a dashboard name lists brands that are not billed together, tell the user.
+
 It writes `flags.csv`, `relevance_input.json` and `summary.json` in the run folder. Rows with check `data_missing`
 are real findings (no staging report, or the check failed): keep them.
 

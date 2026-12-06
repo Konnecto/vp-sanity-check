@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set, Union
 
 from . import config
 
@@ -22,6 +22,13 @@ def round_half_up(value: float) -> int:
 
 def norm(value: Optional[str]) -> str:
     return (value or "").strip().lower()
+
+
+def client_keys(clients: Union[str, Iterable[str]]) -> Set[str]:
+    """The client as a set of normalised names. A dashboard can bill several brands together (Rue La La & Gilt)."""
+    if isinstance(clients, str):
+        clients = [clients]
+    return {norm(name) for name in clients if norm(name)}
 
 
 def mongo_truthy(value: Any) -> bool:
@@ -70,8 +77,8 @@ class Card:
     hidden: bool
 
 
-def resolve_cards(metric_docs: List[Dict], client_name: str) -> List[Card]:
-    client_key = norm(client_name)
+def resolve_cards(metric_docs: List[Dict], clients: Union[str, Iterable[str]]) -> List[Card]:
+    keys = client_keys(clients)
     cards: List[Card] = []
     for doc in metric_docs:
         if not doc.get("affiliate"):
@@ -87,14 +94,13 @@ def resolve_cards(metric_docs: List[Dict], client_name: str) -> List[Card]:
             _get(doc, "fixed_scraping_metrics", "competitor_conversion_share"),
             _get(doc, "consumer_behavior", "competitor_conversion_share"),
         )
-        client_value = None
-        if client_key:
-            for entry in shares or []:
-                if isinstance(entry, dict) and norm(entry.get("name")) == client_key:
-                    client_value = entry.get("value")
-                    break
         resolved_number = finite_or_zero(resolved)
-        client_conversions = mongo_round(resolved_number * finite_or_zero(client_value) / 100) if client_key else 0
+        # One value per brand (the first entry with its name), each rounded as Backstage rounds it, then added.
+        client_values: Dict[str, Any] = {}
+        for entry in shares or []:
+            if isinstance(entry, dict) and norm(entry.get("name")) in keys:
+                client_values.setdefault(norm(entry.get("name")), entry.get("value"))
+        client_conversions = sum(mongo_round(resolved_number * finite_or_zero(value) / 100) for value in client_values.values())
         cards.append(
             Card(
                 affiliate=doc["affiliate"],
@@ -144,8 +150,9 @@ def _is_share(value: float) -> bool:
     return 0 <= value <= 1
 
 
-def compute_ai(report: Dict, cards: List[Card], client_name: str) -> AiResult:
-    client_key = norm(client_name)
+def compute_ai(report: Dict, cards: List[Card], clients: Union[str, Iterable[str]]) -> AiResult:
+    """AI per publisher. Several client brands billed together: their CLIENT_SHAREs are added before rounding."""
+    keys = client_keys(clients)
     visible = [card for card in cards if not card.hidden]
     visible_keys = {norm(card.affiliate) for card in visible}
     hidden_keys = {norm(card.affiliate) for card in cards if card.hidden and norm(card.affiliate) not in visible_keys}
@@ -157,10 +164,14 @@ def compute_ai(report: Dict, cards: List[Card], client_name: str) -> AiResult:
     for card in visible:
         cards_by_key.setdefault(norm(card.affiliate), card)
 
-    client_share_by_key: Dict[str, float] = {}
+    share_by_pair: Dict[tuple, float] = {}
     for entry in report.get("competitor_affiliation_per_affiliate") or []:
-        if client_key and norm(entry.get("competitor")) == client_key:
-            client_share_by_key.setdefault(norm(entry.get("affiliate")), finite_or_zero(entry.get("soft_affiliation_share")))
+        if norm(entry.get("competitor")) in keys:
+            pair = (norm(entry.get("affiliate")), norm(entry.get("competitor")))
+            share_by_pair.setdefault(pair, finite_or_zero(entry.get("soft_affiliation_share")))
+    client_share_by_key: Dict[str, float] = {}
+    for (affiliate, _), share in share_by_pair.items():
+        client_share_by_key[affiliate] = client_share_by_key.get(affiliate, 0.0) + share
 
     items: Dict[str, Dict] = {}
     for item in report.get("soft_affiliation_table") or []:

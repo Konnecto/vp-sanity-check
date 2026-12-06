@@ -12,10 +12,11 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import config
 from .ai import compute_ai, norm, resolve_cards
@@ -54,6 +55,29 @@ def read_use_cases(path: Path, priority: Optional[str]) -> List[Dict[str, str]]:
     if priority is not None:
         rows = [row for row in rows if (row.get("priority") or "").strip() == str(priority)]
     return rows
+
+
+def client_for(dashboard: str, use_case: Optional[Dict], report_client: str) -> Tuple[str, List[str]]:
+    """The client a dashboard bills: every use case competitor named in the dashboard name, plus the report's client.
+
+    "Rue La La & Gilt" with a Gilt report bills Rue La La and Gilt together. Returns the display name and every
+    name the client goes by in the report (brand names plus their domain labels, as the per-query results use).
+    """
+    competitors = [c for c in (use_case or {}).get("competitors") or [] if c.get("name")]
+    lowered = (dashboard or "").lower()
+    named = []
+    for competitor in competitors:
+        match = re.search(r"(?<![a-z0-9])" + re.escape(competitor["name"].lower()) + r"(?![a-z0-9])", lowered)
+        if match:
+            named.append((match.start(), competitor["name"]))
+    brands = [name for _, name in sorted(named)]
+    if report_client and norm(report_client) not in {norm(name) for name in brands}:
+        brands.append(report_client)
+    names = list(brands)
+    for competitor in competitors:
+        if norm(competitor["name"]) in {norm(brand) for brand in brands}:
+            names.extend(domain.get("domain_label") or "" for domain in competitor.get("domains") or [])
+    return " & ".join(brands), [name for name in names if name]
 
 
 def pick_previous(reports: List[Dict], client_name: str) -> Optional[Dict]:
@@ -105,11 +129,14 @@ def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str)
         summary["notes"].append("period before the v2 AI formula: AI checks skipped")
 
     for report in current_reports:
-        client = report.get("client_name") or ""
-        previous = pick_previous(previous_reports, client)
-        ai_now = compute_ai(report, resolve_cards(metrics_now, client), client) if uses_v2 else None
-        ai_before = compute_ai(previous, resolve_cards(metrics_before, client), client) if uses_v2 and previous else None
-        case = CaseData(client, report, ai_now, previous, ai_before)
+        report_client = report.get("client_name") or ""
+        client, names = client_for(meta.get("dashboard", ""), use_case, report_client)
+        if norm(client) != norm(report_client):
+            summary["notes"].append(f"report client {report_client!r}; checked as {client!r} (brands named in the dashboard)")
+        previous = pick_previous(previous_reports, report_client)
+        ai_now = compute_ai(report, resolve_cards(metrics_now, names), names) if uses_v2 else None
+        ai_before = compute_ai(previous, resolve_cards(metrics_before, names), names) if uses_v2 and previous else None
+        case = CaseData(client, report, ai_now, previous, ai_before, client_names=names)
         staging_id, previous_id = str(report.get("_id", "")), str(previous.get("_id", "")) if previous else ""
         for flag in run_checks(case):
             rows.append(flag_row(meta, client, flag, staging_id, previous_id))

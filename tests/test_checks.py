@@ -5,7 +5,7 @@ from datetime import date
 from vp_sanity import config
 from vp_sanity.ai import Card, compute_ai, resolve_cards, round_half_up
 from vp_sanity.checks import CaseData, run_checks
-from vp_sanity.cli import default_period, previous_period
+from vp_sanity.cli import client_for, default_period, previous_period
 
 CLIENT = "Acme"
 
@@ -132,6 +132,25 @@ class ChecksTest(unittest.TestCase):
         current = report(table=table, per_client={f"pub{i}": 0.1 for i in "ABCD"})
         mixed = [Card(f"pub{i}", None, 100, lc, False) for i, lc in zip("ABCD", [10, 10, 10, 1])]
         self.assertEqual(zero_flags(self.run_case(current, now_cards=mixed)), ["pubD"])
+
+    def test_brands_billed_together(self):
+        # pubA: 0.1 for Acme + 0.05 for Sister, added before rounding: 2000 x 10 x 0.3 x 0.15 = 900.
+        current = report()
+        current["competitor_affiliation_per_affiliate"].append({"affiliate": "pubA", "competitor": "Sister", "soft_affiliation_share": 0.05})
+        ai = compute_ai(current, cards(), [CLIENT, "Sister"])
+        self.assertEqual({row.affiliate: row.ai for row in ai.publisher_rows}, {"pubA": 900, "pubB": 400})
+        docs = [{"affiliate": "pubA", "fixed_metrics": {"monthly_conversions": 100, "competitor_conversion_share": [{"name": CLIENT, "value": 10}, {"name": "Sister", "value": 5}]}}]
+        self.assertEqual(resolve_cards(docs, [CLIENT, "Sister"])[0].client_monthly_conversions, 15)
+
+    def test_client_from_dashboard_name(self):
+        use_case = {"competitors": [
+            {"name": "Gilt", "domains": [{"domain_label": "gilt"}]},
+            {"name": "Rue La La", "domains": [{"domain_label": "ruelala"}]},
+            {"name": "Yoox", "domains": [{"domain_label": "yoox"}]},
+        ]}
+        self.assertEqual(client_for("Rue La La & Gilt", use_case, "Gilt"), ("Rue La La & Gilt", ["Rue La La", "Gilt", "gilt", "ruelala"]))
+        self.assertEqual(client_for("Adobe - Design (US) [For CS only]", {"competitors": [{"name": "Adobe", "domains": [{"domain_label": "adobe"}]}]}, "Adobe"), ("Adobe", ["Adobe", "adobe"]))
+        self.assertEqual(client_for("Something else", use_case, "Gilt"), ("Gilt", ["Gilt", "gilt"]))
 
     def test_top_up(self):
         current = report()
