@@ -105,8 +105,8 @@ def explain_ai_change(now: AiResult, before: AiResult) -> str:
         "SHARES": (now.share_term, before.share_term),
     }
     logs = {name: _log_ratio(*values) for name, values in terms.items()}
-    known = {name: value for name, value in logs.items() if value is not None}
-    total_log = sum(known.values())
+    # Weights only add up when every factor has a log; a factor at 0 in either month leaves them meaningless.
+    total_log = sum(logs.values()) if all(value is not None for value in logs.values()) else 0
     for name, (value_now, value_before) in terms.items():
         if logs[name] is None:
             parts.append(f"{name} {value_before:.4g} -> {value_now:.4g}")

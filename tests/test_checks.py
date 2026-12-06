@@ -179,3 +179,27 @@ class StagingOnlyTest(unittest.TestCase):
         self.assertTrue(is_production_database("titan_production"))
         self.assertFalse(is_production_database("titan_staging"))
         self.assertFalse(is_production_database("titan_sales"))
+
+
+class ReportTest(unittest.TestCase):
+    def test_one_file_per_use_case_with_titles(self):
+        import csv, json, tempfile
+        from pathlib import Path
+        from vp_sanity.report import build_reports
+
+        flags = [
+            {"use_case_id": "a1", "check": config.TOP_UP, "value": "1 row", "threshold": "any", "details": "x", "source": "script"},
+            {"use_case_id": "a1", "check": config.AI_CHANGE, "value": "1 -> 2", "threshold": "t", "details": "y", "source": "script"},
+        ]
+        use_cases = [
+            {"use_case_id": "a1", "dashboard": "Adobe", "priority": "0"},
+            {"use_case_id": "b2", "dashboard": "Saatva", "priority": "0"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            index = build_reports(flags, use_cases, "2026-11-01", Path(tmp))
+            self.assertEqual([e["sheet_title"] for e in index], ["Nov 2026 - Adobe", "Nov 2026 - Saatva"])
+            self.assertEqual({e["priority_folder"] for e in index}, {"P0"})
+            rows = list(csv.reader(open(Path(tmp) / "a1.csv")))
+            self.assertEqual([row[0] for row in rows[1:]], ["AI commission change", "Top-up rows"])  # money first
+            self.assertEqual(list(csv.reader(open(Path(tmp) / "b2.csv")))[1][0], "No flags")
+            self.assertTrue(json.loads((Path(tmp) / "index.json").read_text()))

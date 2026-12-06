@@ -16,7 +16,9 @@ In Claude Code, from this folder:
 ```
 
 The agent reads the newest "Data Refresh - Advertiser Clients" tab of the refresh sheet, runs the automated checks,
-reviews the top sites and queries for relevance, and saves `vp-sanity-<period>-p0.csv` to `~/Downloads`.
+reviews the top sites and queries for relevance, and publishes one Google Sheet per use case to the
+[VP Sanity Checks](https://drive.google.com/drive/folders/1mFXVsuM31j2107s12d1rnd85LFUz1F1L) Drive folder, in the
+priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
 
 ## Setup
 
@@ -52,6 +54,12 @@ AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_s
 ## Develop
 
 `python3 -m unittest -v` runs the logic tests on hand-made reports (no Mongo needed).
+
+One report file per use case from a run's flags (what the agent uploads):
+
+```
+.venv/bin/python -m vp_sanity.report --flags runs/2026-11-01-p0/flags_final.csv --period 2026-11-01
+```
 
 The script alone, without the agent's relevance review:
 

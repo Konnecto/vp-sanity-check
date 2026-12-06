@@ -50,5 +50,15 @@ MARKET_SHARE_CLIENT_RELATIVE_CHANGE = 0.50
 V2_FROM_PERIOD = "2026-08-01"
 MIN_AI_CONVERSIONS = 1
 
+# Google Drive: where the agent publishes one Google Sheet per use case, inside the priority's subfolder.
+DRIVE_ROOT_FOLDER = "1mFXVsuM31j2107s12d1rnd85LFUz1F1L"  # "VP Sanity Checks"
+DRIVE_PRIORITY_FOLDERS = {
+    "P0": "18pnfC48OhJFM_w61ry4CJcqZ4L_0rMgW",
+    "P1": "1k96Gk10f7GQHeN_3nowj7a6ydH6i_UAo",
+    "P2": "1f0pf1BQpB-wx-CawsQOma1LkCBXueW1X",
+    "P3": "1XTTbjDSKvWlEayMxH6SW5ZxH4o-j4haz",
+    "P4": "1qKdRitB95VWw8An6zVf0m9KHXf4aDZru",
+}
+
 # The one connection string the agent uses, from the .env file. Staging only: the agent never connects to prod.
 ENV_STAGING = "MONGO_TITAN_STAGING_CONNECTION_STRING"

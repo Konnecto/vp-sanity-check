@@ -59,14 +59,39 @@ Flag a site or query only when it is:
 Do **not** flag reference sites (Wikipedia, Britannica), brand sites, marketplaces or retailers that sell in the
 category: they are valid AI Overview sources. When unsure, flag and say so in details.
 
-Append one row per flagged site or query to `flags.csv`, same columns, with `source` = `agent`, `value` = the site
+Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site or query, same columns, with `source` = `agent`, `value` = the site
 or query (plus its share or sessions), `threshold` = `off-topic, ambiguous or own domain`, `details` = one short
 reason. Copy `priority`, `use_case_id`, `use_case_name`, `client_name`, `staging_report_id` and `previous_report_id` from the entry.
 
-## 4. Hand back
+## 4. Publish to Google Drive
 
-- Sort `flags.csv` by `use_case_name`, then `check`, and save it as `runs/<period>-p<N>/vp-sanity-<period>-p<N>.csv`.
-  Copy that file to `~/Downloads/`.
-- Reply with: the tab and period used, how many use cases were checked, how many have flags, a short table of
-  flag counts per check, the use cases with the most flags, anything from `summary.json` notes (missing
-  last-month report, failed checks), and the CSV path. Keep it short; the CSV holds the detail.
+Save the automated rows plus your rows as `runs/<period>-p<N>/flags_final.csv`, then build one report per use case:
+
+```
+.venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period>
+```
+
+It writes `runs/<period>-p<N>/sheets/<use_case_id>.csv` and `sheets/index.json` (sheet title, priority folder,
+flag count per use case). Use cases with no flags still get a report saying "No flags".
+
+Before the first Drive or Sheets call, load the `google-workspace` skill. Then, for every entry in `index.json`:
+
+1. **Folder.** "VP Sanity Checks" (`DRIVE_ROOT_FOLDER` in `vp_sanity/config.py`) holds one subfolder per priority;
+   their ids are in `DRIVE_PRIORITY_FOLDERS`. If a folder is missing (search with
+   `title = 'P<N>' and parentId = '<root id>'`), create it under the root and add its id to `config.py`.
+2. **Same sheet if it exists.** Search the priority folder for a sheet with exactly the entry's `sheet_title`. If one
+   exists (a re-run for the same month), clear its `Flags` tab and write the new rows with `update_values`, so the
+   link stays the same. Never create a second sheet with the same title.
+3. **Otherwise create it:** Drive `create_file` with `contentMimeType: text/csv`, `parentId` = the priority folder,
+   `title` = `sheet_title`, and the CSV as a file reference (`sha256:<hash>:<absolute path>`). Drive converts it.
+4. **Format it** with one `update_spreadsheet` batch (read the tab's `sheetId` first): rename the tab to `Flags`,
+   freeze row 1, bold the header with a light fill, wrap text with top alignment, column widths
+   190/260/170/480/100/100/200/200 px, and a basic filter over columns A:H.
+5. **Verify:** read `'Flags'!A:B` and check the row count matches the entry's flags (or the single "No flags" row).
+
+## 5. Hand back
+
+Reply with: the tab and period used, how many use cases were checked and how many have flags, a short table of flag
+counts per check, the use cases that need attention first (data missing, AI change, top-up, off-topic sites or
+queries), anything from `summary.json` notes, and a link to the priority folder and to each sheet with flags.
+Keep it short; the sheets hold the detail.
