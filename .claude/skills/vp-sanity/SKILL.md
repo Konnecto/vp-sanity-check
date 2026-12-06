@@ -47,51 +47,66 @@ are real findings (no staging report, or the check failed): keep them.
 ## 3. Judge the top sites and queries (your part)
 
 Read `relevance_input.json`. For each entry (one per use case and client), use `use_case_name`, `use_case_context`,
-`industry`, `product_keywords` and `competitors` to understand the category, then review:
+`industry`, `product_keywords` and `competitors` to understand the category. Clients never see the queries, only the
+sites and articles credited, so the review is about articles.
 
-- `top_sites` (top 20 by share of credit) → check `top_sites_relevance`.
-- `top_queries` (top 30 by attributed sessions) → check `top_queries_relevance`.
+**Top sites: flag off-topic articles.** `top_sites` holds the top 20 sites by share of credit, each with its most
+credited `articles` (URL, sessions, and the `queries` that led to it). Judge each article by its URL (open it if the URL is unclear) and flag the ones with no
+connection to the use case's topic (a CV guide in a design-software use case; a finance page in a fashion use case).
+An article shown as `<key> (any of N pages)` stands for several pages the queries can't tell apart (YouTube
+`/watch`): don't flag it. The site itself can be a fine source and still carry an off-topic article (a Wikipedia page on CVs). Do **not** flag
+an article for being ambiguous, for being on the client's own domain, or because you are unsure. Reference sites,
+brand sites, marketplaces, social platforms and retailers selling in the category are valid AI Overview sources.
+Check `top_sites_relevance`, `threshold` = `off-topic`.
 
-**Top sites: flag only off-topic sites**, ones with no connection to the use case's topic (a finance site in a
-fashion use case; a career-advice site in a design-software use case). Do **not** flag a site for being ambiguous,
-for being the client's own domain, or because you are unsure. Reference sites (Wikipedia, Britannica), brand sites,
-marketplaces, social platforms and retailers that sell in the category are valid AI Overview sources: never flag
-them. Use `threshold` = `off-topic`.
+**Top queries: flag a query only if it led to an off-topic article.** A query is flagged if and only if it is itself
+off-topic **and** its `articles` (or an off-topic article's `queries`) include an article you flagged above. "Led to" means it gave that article attributed
+sessions (at least 1); a query with ~0 sessions on it credited nothing there. Never flag
+a query on its own, however odd it looks. Check `top_queries_relevance`, `threshold` = `led to off-topic article`.
 
-**Top queries: flag only off-topic queries**, ones with no connection to the use case's topic (a query about a
-different product that matched a keyword inside another word, such as "ipad" in a fashion use case; "cv" in a
-design-software use case). Do **not** flag a query for being ambiguous, navigational, a brand name, or because you
-are unsure. Use `threshold` = `off-topic`.
+Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site and per flagged query, same columns,
+with `source` = `agent`, and:
 
-Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site or query, same columns, with
-`source` = `agent`, `value` = the site or query (plus its share or sessions), the `threshold` above, and `details` =
-one short reason. Copy `priority`, `use_case_id`, `use_case_name`, `client_name`, `staging_report_id` and `previous_report_id` from the entry.
+- sites: `value` = `<site> (<share as %>)`; `article` = its off-topic article URLs, most credited first, one per
+  line, at most 5; `details` = one short reason.
+- queries: `value` = `"<query>" (<sessions> sessions; <client> <client sessions>)`; `article` = the off-topic
+  article URLs it led to, one per line; `details` = one short reason.
+
+Copy `priority`, `use_case_id`, `use_case_name`, `client_name`, `staging_report_id` and `previous_report_id` from the
+entry.
 
 ## 4. Publish to Google Drive
 
-Save the automated rows plus your rows as `runs/<period>-p<N>/flags_final.csv`, then build one report per use case:
+Before the first Drive or Sheets call, load the `google-workspace` skill. Every report sheet has the columns Check,
+Finding, Article, Threshold, Details, Found by, **Status**, **Comments**. Ori and Ayelet use Status (`TO DO`,
+`IN PROGRESS`, `FIXED`, `APPROVED`; `config.STATUSES`) and Comments, so never lose what they wrote.
 
-```
-.venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period>
-```
+1. **Folders.** "VP Sanity Checks" (`DRIVE_ROOT_FOLDER` in `vp_sanity/config.py`) holds one subfolder per priority;
+   their ids are in `DRIVE_PRIORITY_FOLDERS`. If one is missing (search `title = 'P<N>' and parentId = '<root id>'`),
+   create it under the root and add its id to `config.py`.
+2. **Existing sheets first.** For each use case, search its priority folder for a sheet titled
+   `<Mon YYYY> - <dashboard>` (a re-run for the same month). For each one found, read `'Flags'!A:H` and save all
+   of them to `runs/<period>-p<N>/keep.json` as `{"<use_case_id>": <the values array>}`.
+3. **Build the reports:**
 
-It writes `runs/<period>-p<N>/sheets/<use_case_id>.csv` and `sheets/index.json` (sheet title, priority folder,
-flag count per use case). Use cases with no flags still get a report saying "No flags".
+   ```
+   .venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period> [--keep runs/<period>-p<N>/keep.json]
+   ```
 
-Before the first Drive or Sheets call, load the `google-workspace` skill. Then, for every entry in `index.json`:
-
-1. **Folder.** "VP Sanity Checks" (`DRIVE_ROOT_FOLDER` in `vp_sanity/config.py`) holds one subfolder per priority;
-   their ids are in `DRIVE_PRIORITY_FOLDERS`. If a folder is missing (search with
-   `title = 'P<N>' and parentId = '<root id>'`), create it under the root and add its id to `config.py`.
-2. **Same sheet if it exists.** Search the priority folder for a sheet with exactly the entry's `sheet_title`. If one
-   exists (a re-run for the same month), clear its `Flags` tab and write the new rows with `update_values`, so the
-   link stays the same. Never create a second sheet with the same title.
-3. **Otherwise create it:** Drive `create_file` with `contentMimeType: text/csv`, `parentId` = the priority folder,
-   `title` = `sheet_title`, and the CSV as a file reference (`sha256:<hash>:<absolute path>`). Drive converts it.
-4. **Format it** with one `update_spreadsheet` batch (read the tab's `sheetId` first): rename the tab to `Flags`,
-   freeze row 1, bold the header with a light fill, wrap text with top alignment, column widths
-   190/260/170/480/100/100/200/200 px, and a basic filter over columns A:H.
-5. **Verify:** read `'Flags'!A:B` and check the row count matches the entry's flags (or the single "No flags" row).
+   It writes `sheets/<use_case_id>.csv` and `sheets/index.json` (sheet title, priority folder, flag count). New rows
+   get Status `TO DO`; rows still flagged since the last run keep their Status and Comments. Use cases with no flags
+   get a "No flags" row.
+4. **Existing sheet:** clear `'Flags'!A2:H` and write the new rows (from the CSV, without its header) with
+   `update_values`, so the link stays the same. Never create a second sheet with the same title.
+   **New sheet:** Drive `create_file` with `contentMimeType: text/csv`, `parentId` = the priority folder, `title` =
+   `sheet_title`, and the CSV as a file reference (`sha256:<hash>:<absolute path>`).
+5. **Format** new sheets, and old ones still in an older layout, with one `update_spreadsheet` batch (read the tab's
+   `sheetId` first): tab named `Flags`; freeze row 1; bold header with a light fill; wrap with top alignment; column
+   widths 190/260/320/170/420/110/130/300 px; a basic filter over A:H; on G2:G1000 a dropdown
+   (`setDataValidation`, `ONE_OF_LIST` of the four statuses, strict, `showCustomUi`); conditional fills on G2:G1000:
+   `TO DO` light red, `IN PROGRESS` light yellow, `FIXED` light blue, `APPROVED` light green.
+6. **Verify:** read `'Flags'!A:H`; the row count must match the entry's flags (or the single "No flags" row), and
+   kept statuses and comments must be there.
 
 ## 5. Hand back
 

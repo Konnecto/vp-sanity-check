@@ -232,3 +232,21 @@ class ReportTest(unittest.TestCase):
             self.assertEqual([row[0] for row in rows[1:]], ["AI commission change", "Top-up rows"])  # money first
             self.assertEqual(list(csv.reader(open(Path(tmp) / "b2.csv")))[1][0], "No flags")
             self.assertTrue(json.loads((Path(tmp) / "index.json").read_text()))
+            self.assertEqual(rows[0][-2:], ["Status", "Comments"])
+            self.assertEqual({row[6] for row in rows[1:]}, {"TO DO"})
+
+    def test_rerun_keeps_status_and_comments(self):
+        import csv, tempfile
+        from pathlib import Path
+        from vp_sanity.report import HEADER, build_reports
+
+        published = {"a1": [HEADER, ["Zero-click vs last-click", "petapixel: 457 AI / 18 last-click = 25.4x", "", "", "", "Automated", "APPROVED", "known review site"]]}
+        flags = [
+            {"use_case_id": "a1", "check": config.ZERO_VS_LAST_CLICK, "value": "petapixel: 470 AI / 18 last-click = 26.1x", "threshold": "t", "details": "d", "source": "script"},
+            {"use_case_id": "a1", "check": config.TOP_UP, "value": "1 row", "threshold": "any", "details": "x", "source": "script"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            build_reports(flags, [{"use_case_id": "a1", "dashboard": "Adobe", "priority": "0"}], "2026-11-01", Path(tmp), published)
+            rows = {row[0]: row for row in csv.reader(open(Path(tmp) / "a1.csv"))}
+            self.assertEqual(rows["Zero-click vs last-click"][6:], ["APPROVED", "known review site"])
+            self.assertEqual(rows["Top-up rows"][6:], ["TO DO", ""])

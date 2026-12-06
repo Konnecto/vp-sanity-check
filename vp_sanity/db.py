@@ -35,6 +35,7 @@ REPORT_PROJECTION = {
     "url_competitor_clickless_affiliations_per_query.results.competitor": 1,
     "url_competitor_clickless_affiliations_per_query.results.attributed_sessions": 1,
     "url_competitor_clickless_affiliations_per_query.results.top_up": 1,
+    "url_competitor_clickless_affiliations_per_query.results.url": 1,
     "top_searches": 1,
     "citation_gap_analysis.article": 1,
     "citation_gap_analysis.publisher": 1,

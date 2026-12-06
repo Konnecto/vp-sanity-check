@@ -31,8 +31,8 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
 
 | CSV `check` | What it flags | Threshold |
 |---|---|---|
-| `top_sites_relevance` | Site in the top 20 with no connection to the use case topic (agent) | off-topic only |
-| `top_queries_relevance` | Query in the top 30 with no connection to the use case topic (agent) | off-topic only |
+| `top_sites_relevance` | Article of a top-20 site with no connection to the use case topic, attached to the row (agent) | off-topic only |
+| `top_queries_relevance` | Off-topic query that led to an off-topic article (agent); never flagged on its own | led to off-topic article |
 | `non_publisher_share` | Publishers' share of credit moving month over month | ±20 pp |
 | `ai_commission_change` | Billed AI commissions vs last month, split into TOTAL / INDEX / SHARES and top publishers | ±30% and ±1,000 |
 | `concentration_publisher` | One publisher's share of AI commissions | > 50% |
@@ -52,6 +52,12 @@ AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_s
 **The client** is every use case competitor named in the dashboard name, plus the report's `client_name`: "Rue La La &
 Gilt" bills both brands together, so their client shares, last-click conversions, sessions and market shares are added. Thresholds live in
 `vp_sanity/config.py`.
+
+## Reports
+
+One sheet per use case with columns Check, Finding, Article, Threshold, Details, Found by, Status, Comments. Status is
+a dropdown (`TO DO`, `IN PROGRESS`, `FIXED`, `APPROVED`) for the analysts' review; a re-run of the same month keeps the
+Status and Comments of rows that are still flagged.
 
 ## Develop
 

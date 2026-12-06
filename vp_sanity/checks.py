@@ -405,19 +405,76 @@ def run_checks(case: CaseData) -> List[Flag]:
 # ---------- input for the agent's relevance review ----------
 
 
+def article_stats(report: Dict) -> Dict[str, Dict]:
+    """Per article (keyed by _article_key): attributed sessions and the queries that led to it."""
+    stats: Dict[str, Dict] = {}
+    for entry in report.get("url_competitor_clickless_affiliations_per_query") or []:
+        query = (entry.get("query") or "").strip()
+        for result in entry.get("results") or []:
+            url = _article_key(result.get("url"))
+            if not url:
+                continue
+            sessions = float(result.get("attributed_sessions") or 0)
+            row = stats.setdefault(url, {"sessions": 0.0, "queries": {}})
+            row["sessions"] += sessions
+            if query:
+                row["queries"][query] = row["queries"].get(query, 0.0) + sessions
+    return stats
+
+
+def _top(counts: Dict[str, float], n: int) -> List[Dict]:
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)[:n]
+    return [{"name": name, "sessions": round(value, 2)} for name, value in ranked]
+
+
 def relevance_input(case: CaseData, use_case: Optional[Dict]) -> Dict:
+    """What the agent reviews: top sites with their articles (and the queries behind each), and top queries with the
+    articles they led to. Off-topic articles are flagged; a query is flagged only if it led to one."""
     use_case = use_case or {}
     table = sorted(
         case.current.get("soft_affiliation_table") or [],
         key=lambda item: float(item.get("soft_affiliation_share") or 0),
         reverse=True,
     )[: config.TOP_SITES_N]
+    articles = article_stats(case.current)
+
+    def site_articles(item: Dict) -> List[Dict]:
+        urls = item.get("articles") or []
+        keys = [_article_key(url) for url in urls]
+        rows, seen = [], set()
+        for url, key in zip(urls, keys):
+            if key in seen:
+                continue
+            seen.add(key)
+            found = articles.get(key, {"sessions": 0.0, "queries": {}})
+            # Several articles behind one key (YouTube videos differ only in ?v=): the queries can't tell which one.
+            shared = keys.count(key) > 1
+            rows.append(
+                {
+                    "url": f"{key} (any of {keys.count(key)} pages)" if shared else url,
+                    "sessions": round(found["sessions"], 2),
+                    "queries": [row["name"] for row in _top(found["queries"], config.QUERIES_PER_ARTICLE_N)],
+                }
+            )
+        rows.sort(key=lambda row: row["sessions"], reverse=True)
+        return rows[: config.ARTICLES_PER_SITE_N]
+
+    query_urls: Dict[str, Dict[str, float]] = {}
+    for url, found in articles.items():
+        for query, sessions in found["queries"].items():
+            query_urls.setdefault(query, {})[url] = query_urls.setdefault(query, {}).get(url, 0.0) + sessions
+
     stats = query_stats(case.current, case.keys)
     if stats is None:
         queries = [{"query": query} for query in (case.current.get("top_searches") or [])[: config.TOP_QUERIES_N]]
     else:
         queries = [
-            {"query": row["query"], "sessions": round(row["sessions"], 2), "client_sessions": round(row["client_sessions"], 2)}
+            {
+                "query": row["query"],
+                "sessions": round(row["sessions"], 2),
+                "client_sessions": round(row["client_sessions"], 2),
+                "articles": [item["name"] for item in _top(query_urls.get(row["query"], {}), config.ARTICLES_PER_QUERY_N)],
+            }
             for row in stats[: config.TOP_QUERIES_N]
         ]
     return {
@@ -432,7 +489,8 @@ def relevance_input(case: CaseData, use_case: Optional[Dict]) -> Dict:
                 "site": item.get("affiliate"),
                 "is_publisher": item.get("is_affiliate") is True,
                 "share": round(float(item.get("soft_affiliation_share") or 0), 4),
-                "sample_articles": (item.get("articles") or [])[:2],
+                "article_count": len(item.get("articles") or []),
+                "articles": site_articles(item),
             }
             for item in table
         ],

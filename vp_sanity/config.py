@@ -22,6 +22,12 @@ DATA_MISSING = "data_missing"
 # How many sites and queries the relevance review (done by the agent, not the script) reads.
 TOP_SITES_N = 20
 TOP_QUERIES_N = 30
+ARTICLES_PER_SITE_N = 10  # a top site's articles shown to the agent, most credited first
+QUERIES_PER_ARTICLE_N = 5  # queries that led to an article, most sessions first
+ARTICLES_PER_QUERY_N = 5  # articles a top query led to, most sessions first
+
+# Review statuses Ori and Ayelet set in each report's Status column. New rows start as the first.
+STATUSES = ["TO DO", "IN PROGRESS", "FIXED", "APPROVED"]
 
 # Publishers' share of credit moving by this many percentage points month over month.
 NON_PUBLISHER_SHARE_PP = 0.20
