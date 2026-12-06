@@ -51,12 +51,18 @@ Read `relevance_input.json`. For each entry (one per use case and client), use `
 sites and articles credited, so the review is about articles.
 
 **Top sites: flag off-topic articles.** `top_sites` holds the top 20 sites by share of credit, each with its most
-credited `articles` (URL, sessions, and the `queries` that led to it). Judge each article by its URL (open it if the URL is unclear) and flag the ones with no
-connection to the use case's topic (a CV guide in a design-software use case; a finance page in a fashion use case).
-An article shown as `<key> (any of N pages)` stands for several pages the queries can't tell apart (YouTube
-`/watch`): don't flag it. The site itself can be a fine source and still carry an off-topic article (a Wikipedia page on CVs). Do **not** flag
-an article for being ambiguous, for being on the client's own domain, or because you are unsure. Reference sites,
-brand sites, marketplaces, social platforms and retailers selling in the category are valid AI Overview sources.
+credited `articles` (URL, sessions, and the `queries` that led to it). Judge the article, never the site:
+
+- **Keep (never flag)** an article about the client brand, any competitor, or the use case topic, whatever the site.
+  General sites are wanted when the page is relevant: a Wikipedia page on a competitor or a product in the category, a
+  Reddit thread comparing tools in the category, a YouTube review. Wikipedia, Reddit, YouTube, Quora, news sites,
+  marketplaces, social platforms and the client's own domain are never flagged for what they are.
+- **Flag** only an article whose subject has no connection to the brand, the competitors or the topic (a Wikipedia
+  page on CVs in a design-software use case; a finance page in a fashion use case).
+- Not sure, or the page is ambiguous: don't flag. Judge by the URL, and open the page if the URL is unclear.
+- An article shown as `<key> (any of N pages)` stands for several pages the queries can't tell apart (YouTube
+  `/watch`): don't flag it.
+
 Check `top_sites_relevance`, `threshold` = `off-topic`.
 
 **Top queries: flag a query only if it led to an off-topic article.** A query is flagged if and only if it is itself

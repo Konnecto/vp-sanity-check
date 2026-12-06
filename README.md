@@ -31,7 +31,7 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - <use case>`.
 
 | CSV `check` | What it flags | Threshold |
 |---|---|---|
-| `top_sites_relevance` | Article of a top-20 site with no connection to the use case topic, attached to the row (agent) | off-topic only |
+| `top_sites_relevance` | Article of a top-20 site unrelated to the brand, the competitors and the topic, attached to the row (agent). General sites (Wikipedia, Reddit) are kept when the page is relevant | off-topic only |
 | `top_queries_relevance` | Off-topic query that led to an off-topic article (agent); never flagged on its own | led to off-topic article |
 | `non_publisher_share` | Publishers' share of credit moving month over month | ±20 pp |
 | `ai_commission_change` | Billed AI commissions vs last month, split into TOTAL / INDEX / SHARES and top publishers | ±30% and ±1,000 |
