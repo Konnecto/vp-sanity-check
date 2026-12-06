@@ -1,0 +1,54 @@
+"""Thresholds for every check, in one place.
+
+Values follow the checks table in the "Monthly VP release QA plan" doc. Change them here, never inside a check.
+"""
+
+# Check ids, as they appear in the CSV `check` column.
+TOP_SITES = "top_sites_relevance"
+TOP_QUERIES = "top_queries_relevance"
+NON_PUBLISHER_SHARE = "non_publisher_share"
+AI_CHANGE = "ai_commission_change"
+CONCENTRATION_QUERY = "concentration_query"
+CONCENTRATION_PUBLISHER = "concentration_publisher"
+MIN_QUERIES = "minimum_queries"
+MIN_SESSIONS = "minimum_sessions"
+ZERO_VS_LAST_CLICK = "zero_vs_last_click"
+TOP_UP = "top_up_rows"
+REPEAT_ARTICLES = "repeat_articles"
+MARKET_SHARE_DOMINANT = "market_share_dominant"
+MARKET_SHARE_CLIENT_SWING = "market_share_client_swing"
+DATA_MISSING = "data_missing"
+
+# How many sites and queries the relevance review (done by the agent, not the script) reads.
+TOP_SITES_N = 20
+TOP_QUERIES_N = 30
+
+# Publishers' share of credit moving by this many percentage points month over month.
+NON_PUBLISHER_SHARE_PP = 0.20
+
+# AI commissions: both must hold to flag.
+AI_CHANGE_PCT = 0.30
+AI_CHANGE_ABS = 1000
+
+# Concentration of the client's AI commissions.
+CONCENTRATION_QUERY_SHARE = 0.40  # one query's share of the client's attributed sessions
+CONCENTRATION_PUBLISHER_SHARE = 0.50  # one publisher's share of AI commissions
+
+# Fragility.
+MIN_QUERIES_COUNT = 15  # flag below this many surviving queries
+MIN_SESSIONS_COUNT = 3  # flag when the client's AI rests on this many sessions or fewer
+
+# Repeat articles: share of the top N gap articles that were also in last month's report.
+REPEAT_ARTICLES_TOP_N = 20
+REPEAT_ARTICLES_SHARE = 0.50
+
+# Market share.
+MARKET_SHARE_DOMINANT_SHARE = 0.70
+MARKET_SHARE_CLIENT_RELATIVE_CHANGE = 0.50
+
+# Mirrors Backstage: periods from this label on use the v2 AI commission formula.
+V2_FROM_PERIOD = "2026-08-01"
+MIN_AI_CONVERSIONS = 1
+
+# The one connection string the agent uses, from the .env file. Staging only: the agent never connects to prod.
+ENV_STAGING = "MONGO_TITAN_STAGING_CONNECTION_STRING"

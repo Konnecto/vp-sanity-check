@@ -1,0 +1,181 @@
+"""Logic tests on hand-made reports; no Mongo needed.  Run: python3 -m unittest -v"""
+import unittest
+from datetime import date
+
+from vp_sanity import config
+from vp_sanity.ai import Card, compute_ai, resolve_cards, round_half_up
+from vp_sanity.checks import CaseData, run_checks
+from vp_sanity.cli import default_period, previous_period
+
+CLIENT = "Acme"
+
+
+def report(period="2026-11-01", index=10.0, table=None, per_client=None, per_query=None, gaps=None, shares=None):
+    table = table or [
+        {"affiliate": "pubA", "soft_affiliation_share": 0.3, "is_affiliate": True},
+        {"affiliate": "pubB", "soft_affiliation_share": 0.2, "is_affiliate": True},
+        {"affiliate": "wikipedia", "soft_affiliation_share": 0.5, "is_affiliate": False},
+    ]
+    per_client = per_client if per_client is not None else {"pubA": 0.1, "pubB": 0.1}
+    return {
+        "_id": "r1",
+        "period_label": period,
+        "client_name": CLIENT,
+        "soft_affiliation_index": index,
+        "soft_affiliation_table": table,
+        "competitor_affiliation_per_affiliate": [
+            {"affiliate": name, "competitor": CLIENT, "soft_affiliation_share": share} for name, share in per_client.items()
+        ],
+        "url_competitor_clickless_affiliations_per_query": per_query
+        if per_query is not None
+        else [
+            {"query": f"q{i}", "results": [{"competitor": CLIENT, "attributed_sessions": 1.0}, {"competitor": "Other", "attributed_sessions": 2.0}]}
+            for i in range(20)
+        ],
+        "citation_gap_analysis": gaps if gaps is not None else [],
+        "competitor_affiliation_share_by_period": [
+            {"periodLabel": period, "items": [{"name": n, "value": v} for n, v in (shares or {CLIENT: 30, "Big": 70}).items()]}
+        ],
+    }
+
+
+def cards(conv=1000.0, last_click=100.0):
+    return [Card("pubA", None, conv, last_click, False), Card("pubB", None, conv, last_click, False)]
+
+
+def checks_of(flags):
+    return {flag.check for flag in flags}
+
+
+class AiFormulaTest(unittest.TestCase):
+    def test_matches_backstage_formula(self):
+        ai = compute_ai(report(), cards(), CLIENT)
+        # TOTAL 2000 x INDEX 10 x 0.3 x 0.1 = 600, and 2000 x 10 x 0.2 x 0.1 = 400; wikipedia is not a publisher.
+        self.assertEqual({row.affiliate: row.ai for row in ai.publisher_rows}, {"pubA": 600, "pubB": 400})
+        self.assertEqual(ai.sum_ai, 1000)
+
+    def test_hidden_card_drops_row_and_total(self):
+        ai = compute_ai(report(), [Card("pubA", None, 1000, 0, False), Card("pubB", None, 1000, 0, True)], CLIENT)
+        self.assertEqual(ai.total, 1000)
+        self.assertEqual([row.affiliate for row in ai.publisher_rows], ["pubA"])
+
+    def test_round_half_up(self):
+        self.assertEqual(round_half_up(742.49999999999), 743)
+        self.assertEqual(round_half_up(2.5), 3)
+
+    def test_card_resolution_order_and_mongo_truthiness(self):
+        docs = [
+            {
+                "affiliate": "pubA",
+                "auto_qa_fixed_metrics": {"monthly_conversions": 0},  # 0 is false in $cond, so it falls through
+                "fixed_metrics": {"monthly_conversions": 500},
+                "performance_metrics": {"monthly_conversions": 999},
+                "consumer_behavior": {"competitor_conversion_share": [{"name": "acme", "value": 25}]},
+            }
+        ]
+        card = resolve_cards(docs, CLIENT)[0]
+        self.assertEqual(card.resolved_monthly_conversions, 500)
+        self.assertEqual(card.client_monthly_conversions, 125)
+
+
+class ChecksTest(unittest.TestCase):
+    def run_case(self, current, previous=None, now_cards=None, before_cards=None):
+        ai_now = compute_ai(current, now_cards or cards(), CLIENT)
+        ai_before = compute_ai(previous, before_cards or cards(), CLIENT) if previous else None
+        return run_checks(CaseData(CLIENT, current, ai_now, previous, ai_before))
+
+    def test_healthy_case_has_no_flags(self):
+        table = [
+            {"affiliate": "pubA", "soft_affiliation_share": 0.25, "is_affiliate": True},
+            {"affiliate": "pubB", "soft_affiliation_share": 0.25, "is_affiliate": True},
+            {"affiliate": "wikipedia", "soft_affiliation_share": 0.5, "is_affiliate": False},
+        ]
+        shares = {CLIENT: 40, "Big": 60}
+        flags = self.run_case(report(table=table, shares=shares), report(period="2026-10-01", table=table, shares=shares))
+        self.assertEqual(flags, [])
+
+    def test_ai_drop_names_the_share_terms(self):
+        before = report(period="2026-10-01", per_client={"pubA": 0.5, "pubB": 0.5})
+        flags = self.run_case(report(), before)
+        ai_flags = [flag for flag in flags if flag.check == config.AI_CHANGE]
+        self.assertEqual(len(ai_flags), 1)
+        self.assertIn("5,000 -> 1,000", ai_flags[0].value)
+        self.assertIn("SHARES -80%", ai_flags[0].details)
+
+    def test_small_absolute_change_is_not_flagged(self):
+        before = report(period="2026-10-01", per_client={"pubA": 0.15, "pubB": 0.15})  # 1,500 -> 1,000
+        self.assertNotIn(config.AI_CHANGE, checks_of(self.run_case(report(), before)))
+
+    def test_publisher_concentration(self):
+        current = report(per_client={"pubA": 0.1, "pubB": 0.0})
+        self.assertIn(config.CONCENTRATION_PUBLISHER, checks_of(self.run_case(current)))
+
+    def test_query_concentration_and_fragility(self):
+        per_query = [
+            {"query": "cheap brands", "results": [{"competitor": CLIENT, "attributed_sessions": 1.5}]},
+            {"query": "other", "results": [{"competitor": "Other", "attributed_sessions": 4}]},
+        ]
+        found = checks_of(self.run_case(report(per_query=per_query)))
+        self.assertTrue({config.CONCENTRATION_QUERY, config.MIN_QUERIES, config.MIN_SESSIONS} <= found)
+
+    def test_zero_vs_last_click(self):
+        found = self.run_case(report(), now_cards=cards(last_click=10))  # 600 AI > 10 x 10
+        self.assertEqual({flag.check for flag in found if flag.check == config.ZERO_VS_LAST_CLICK}, {config.ZERO_VS_LAST_CLICK})
+        self.assertEqual(len([f for f in found if f.check == config.ZERO_VS_LAST_CLICK]), 2)
+
+    def test_top_up(self):
+        current = report()
+        current["soft_affiliation_table"][0]["top_up"] = True
+        self.assertIn(config.TOP_UP, checks_of(self.run_case(current)))
+
+    def test_repeat_articles(self):
+        gaps = [{"article": f"https://www.site.com/a{i}/"} for i in range(10)]
+        before = report(period="2026-10-01", gaps=[{"article": f"https://site.com/a{i}"} for i in range(8)])
+        self.assertIn(config.REPEAT_ARTICLES, checks_of(self.run_case(report(gaps=gaps), before)))
+
+    def test_market_share(self):
+        found = checks_of(self.run_case(report(shares={CLIENT: 5, "Big": 88}), report(period="2026-10-01", shares={CLIENT: 30})))
+        self.assertTrue({config.MARKET_SHARE_DOMINANT, config.MARKET_SHARE_CLIENT_SWING} <= found)
+
+    def test_non_publisher_share(self):
+        before_table = [
+            {"affiliate": "pubA", "soft_affiliation_share": 0.9, "is_affiliate": True},
+            {"affiliate": "wikipedia", "soft_affiliation_share": 0.1, "is_affiliate": False},
+        ]
+        # Publishers 90% -> 50% of credit: 40 pp.
+        found = checks_of(self.run_case(report(), report(period="2026-10-01", table=before_table)))
+        self.assertIn(config.NON_PUBLISHER_SHARE, found)
+
+
+class NonPublisherThresholdTest(unittest.TestCase):
+    def test_ten_points_is_below_threshold(self):
+        table_now = [
+            {"affiliate": "pubA", "soft_affiliation_share": 0.5, "is_affiliate": True},
+            {"affiliate": "wikipedia", "soft_affiliation_share": 0.5, "is_affiliate": False},
+        ]
+        table_before = [
+            {"affiliate": "pubA", "soft_affiliation_share": 0.6, "is_affiliate": True},
+            {"affiliate": "wikipedia", "soft_affiliation_share": 0.4, "is_affiliate": False},
+        ]
+        now, before = report(table=table_now, per_client={"pubA": 0.1}), report(period="2026-10-01", table=table_before, per_client={"pubA": 0.1})
+        flags = run_checks(CaseData(CLIENT, now, None, before, None))
+        self.assertNotIn(config.NON_PUBLISHER_SHARE, checks_of(flags))
+
+
+class PeriodTest(unittest.TestCase):
+    def test_periods(self):
+        self.assertEqual(previous_period("2026-01-01"), "2025-12-01")
+        self.assertEqual(default_period(date(2026, 12, 11)), "2026-11-01")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class StagingOnlyTest(unittest.TestCase):
+    def test_production_databases_are_refused(self):
+        from vp_sanity.db import is_production_database
+
+        self.assertTrue(is_production_database("titan_production"))
+        self.assertFalse(is_production_database("titan_staging"))
+        self.assertFalse(is_production_database("titan_sales"))

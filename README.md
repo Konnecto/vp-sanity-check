@@ -1,0 +1,60 @@
+# vp-sanity-check
+
+Monthly sanity checks on refreshed Vantage Point reports, run per priority the day before that priority's release
+(P0 on the 11th for release on the 12th). It returns a CSV with one row per flag. **Staging only, read-only**: it connects to the staging
+Titan database alone, runs only `find` and `aggregate`, and refuses a connection string that points at a production
+database.
+
+The checks and thresholds follow the "Monthly VP release QA plan" doc.
+
+## Run it
+
+In Claude Code, from this folder:
+
+```
+/vp-sanity p0
+```
+
+The agent reads the newest "Data Refresh - Advertiser Clients" tab of the refresh sheet, runs the automated checks,
+reviews the top sites and queries for relevance, and saves `vp-sanity-<period>-p0.csv` to `~/Downloads`.
+
+## Setup
+
+1. Python 3.9+: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+2. The staging connection string in the `.env` one folder above this repo (never committed):
+   `MONGO_TITAN_STAGING_CONNECTION_STRING`. A read-only user is recommended. Another name: `--staging-env`;
+   another file: `--env-file`.
+
+## Checks
+
+| CSV `check` | What it flags | Threshold |
+|---|---|---|
+| `top_sites_relevance` | Off-topic or ambiguous site in the top 20, or the client's own domain (agent) | judgment |
+| `top_queries_relevance` | Off-topic or ambiguous query in the top 30 (agent) | judgment |
+| `non_publisher_share` | Publishers' share of credit moving month over month | ±20 pp |
+| `ai_commission_change` | Billed AI commissions vs last month, split into TOTAL / INDEX / SHARES and top publishers | ±30% and ±1,000 |
+| `concentration_publisher` | One publisher's share of AI commissions | > 50% |
+| `concentration_query` | One query's share of the client's attributed sessions (proxy for AI) | > 40% |
+| `minimum_queries` | Distinct queries left in the report | < 15 |
+| `minimum_sessions` | Client attributed sessions behind the AI commissions | <= 3 |
+| `zero_vs_last_click` | Publisher AI commissions above last-click conversions x zero-click index, or AI with 0 last-click | per publisher |
+| `top_up_rows` | Any `top_up: true` row | any |
+| `repeat_articles` | Top 20 gap articles also in last month's report | > 50% |
+| `market_share_dominant` | One competitor's zero-click market share | > 70% |
+| `market_share_client_swing` | Client's own market share vs last month, relative | ±50% |
+| `data_missing` | No staging report for the period, or a check failed | — |
+
+"This month" is the staging report for the period; "last month" is the staging report for the period before.
+Both come from staging, so a change made in prod after release (a manual fix, a top-up) is not seen.
+AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_sanity/ai.py`). Thresholds live in
+`vp_sanity/config.py`.
+
+## Develop
+
+`python3 -m unittest -v` runs the logic tests on hand-made reports (no Mongo needed).
+
+The script alone, without the agent's relevance review:
+
+```
+.venv/bin/python -m vp_sanity.cli --use-cases runs/2026-11-01-p0/use_cases.csv --priority 0 --period 2026-11-01
+```

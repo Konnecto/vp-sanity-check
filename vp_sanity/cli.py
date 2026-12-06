@@ -1,0 +1,190 @@
+"""Run the automated checks for a list of use cases and write the flags CSV. Reads staging only.
+
+    python -m vp_sanity.cli --use-cases runs/2026-11-01-p0/use_cases.csv --priority 0
+
+The use-case list comes from the refresh sheet (the agent writes it). Output, in the same folder:
+    flags.csv             one row per flag from the automated checks
+    relevance_input.json  top sites and queries per use case, for the agent's relevance review
+    summary.json          what was checked and what was missing
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import config
+from .ai import compute_ai, norm, resolve_cards
+from .checks import CaseData, Flag, relevance_input, run_checks
+
+CSV_COLUMNS = [
+    "priority",
+    "use_case_id",
+    "use_case_name",
+    "client_name",
+    "check",
+    "value",
+    "threshold",
+    "details",
+    "staging_report_id",
+    "previous_report_id",
+    "source",
+]
+
+
+def previous_period(period_label: str) -> str:
+    year, month = int(period_label[:4]), int(period_label[5:7])
+    year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    return f"{year:04d}-{month:02d}-01"
+
+
+def default_period(today: Optional[date] = None) -> str:
+    """The refresh reviewed in month M is the data of month M-1."""
+    today = today or date.today()
+    return previous_period(f"{today.year:04d}-{today.month:02d}-01")
+
+
+def read_use_cases(path: Path, priority: Optional[str]) -> List[Dict[str, str]]:
+    with path.open(newline="") as handle:
+        rows = [row for row in csv.DictReader(handle) if (row.get("use_case_id") or "").strip()]
+    if priority is not None:
+        rows = [row for row in rows if (row.get("priority") or "").strip() == str(priority)]
+    return rows
+
+
+def pick_previous(reports: List[Dict], client_name: str) -> Optional[Dict]:
+    key = norm(client_name)
+    return next((report for report in reports if norm(report.get("client_name")) == key), reports[0] if reports else None)
+
+
+def flag_row(meta: Dict[str, str], client: str, flag: Flag, staging_id: str = "", previous_id: str = "") -> Dict[str, str]:
+    return {
+        "priority": meta.get("priority", ""),
+        "use_case_id": meta["use_case_id"],
+        "use_case_name": meta.get("dashboard") or meta.get("use_case_name", ""),
+        "client_name": client,
+        "check": flag.check,
+        "value": flag.value,
+        "threshold": flag.threshold,
+        "details": flag.details,
+        "staging_report_id": staging_id,
+        "previous_report_id": previous_id,
+        "source": "script",
+    }
+
+
+def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str):
+    """Returns (csv rows, relevance entries, summary entry) for one use case."""
+    from .db import fetch_publisher_metrics, fetch_reports, fetch_use_case
+
+    use_case_id = meta["use_case_id"].strip()
+    rows: List[Dict[str, str]] = []
+    relevance: List[Dict] = []
+    summary = {"use_case_id": use_case_id, "name": meta.get("dashboard", ""), "reports": 0, "flags": 0, "notes": []}
+
+    current_reports = fetch_reports(staging, use_case_id, period)
+    if not current_reports:
+        rows.append(
+            flag_row(meta, "", Flag(config.DATA_MISSING, f"no staging report for {period}", "report present", "Nothing to check."))
+        )
+        summary["notes"].append("no staging report")
+        return rows, relevance, summary
+
+    previous_reports = fetch_reports(staging, use_case_id, prev_period)
+    if not previous_reports:
+        summary["notes"].append(f"no staging report for {prev_period}: month-over-month checks skipped")
+    use_case = fetch_use_case(staging, use_case_id)
+    uses_v2 = period >= config.V2_FROM_PERIOD
+    metrics_now = fetch_publisher_metrics(staging, use_case_id, period) if uses_v2 else []
+    metrics_before = fetch_publisher_metrics(staging, use_case_id, prev_period) if uses_v2 and previous_reports else []
+    if not uses_v2:
+        summary["notes"].append("period before the v2 AI formula: AI checks skipped")
+
+    for report in current_reports:
+        client = report.get("client_name") or ""
+        previous = pick_previous(previous_reports, client)
+        ai_now = compute_ai(report, resolve_cards(metrics_now, client), client) if uses_v2 else None
+        ai_before = compute_ai(previous, resolve_cards(metrics_before, client), client) if uses_v2 and previous else None
+        case = CaseData(client, report, ai_now, previous, ai_before)
+        staging_id, previous_id = str(report.get("_id", "")), str(previous.get("_id", "")) if previous else ""
+        for flag in run_checks(case):
+            rows.append(flag_row(meta, client, flag, staging_id, previous_id))
+        entry = relevance_input(case, use_case)
+        entry.update(
+            {
+                "use_case_id": use_case_id,
+                "use_case_name": meta.get("dashboard", ""),
+                "priority": meta.get("priority", ""),
+                "staging_report_id": staging_id,
+                "previous_report_id": previous_id,
+            }
+        )
+        relevance.append(entry)
+        summary["reports"] += 1
+    summary["flags"] = len(rows)
+    return rows, relevance, summary
+
+
+def write_csv(path: Path, rows: List[Dict[str, str]]):
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="VP monthly sanity checks (read-only).")
+    parser.add_argument("--use-cases", required=True, type=Path, help="CSV with use_case_id, dashboard, priority, ...")
+    parser.add_argument("--priority", help="Only rows with this priority (e.g. 0). Default: every row in the file.")
+    parser.add_argument("--period", default=None, help="Report period label, e.g. 2026-11-01. Default: last month.")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Default: the use-cases file's folder.")
+    parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[2] / ".env")
+    parser.add_argument("--staging-env", default=config.ENV_STAGING, help="Name of the staging connection string.")
+    args = parser.parse_args(argv)
+
+    from .db import ReadOnlyDb, resolve_uri
+
+    period = args.period or default_period()
+    prev_period = previous_period(period)
+    out_dir = args.out_dir or args.use_cases.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    use_cases = read_use_cases(args.use_cases, args.priority)
+    if not use_cases:
+        print("No use cases to check.", file=sys.stderr)
+        return 1
+
+    staging = ReadOnlyDb(resolve_uri(args.staging_env, args.env_file), "staging")
+    all_rows: List[Dict[str, str]] = []
+    all_relevance: List[Dict] = []
+    summaries: List[Dict] = []
+    try:
+        for meta in use_cases:
+            try:
+                rows, relevance, summary = check_use_case(staging, meta, period, prev_period)
+            except Exception as error:  # one broken use case must not stop the run
+                rows, relevance = [
+                    flag_row(meta, "", Flag(config.DATA_MISSING, "check failed", "runs cleanly", f"{type(error).__name__}: {error}"))
+                ], []
+                summary = {"use_case_id": meta["use_case_id"], "name": meta.get("dashboard", ""), "error": str(error)}
+            all_rows.extend(rows)
+            all_relevance.extend(relevance)
+            summaries.append(summary)
+            print(f"{meta.get('dashboard') or meta['use_case_id']}: {len(rows)} flags", file=sys.stderr)
+    finally:
+        staging.close()
+
+    write_csv(out_dir / "flags.csv", all_rows)
+    (out_dir / "relevance_input.json").write_text(json.dumps(all_relevance, indent=2, default=str))
+    (out_dir / "summary.json").write_text(
+        json.dumps({"period": period, "previous_period": prev_period, "priority": args.priority, "use_cases": summaries}, indent=2)
+    )
+    print(f"Wrote {len(all_rows)} flags for {len(use_cases)} use cases to {out_dir}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
