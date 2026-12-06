@@ -54,14 +54,10 @@ for being the client's own domain, or because you are unsure. Reference sites (W
 marketplaces, social platforms and retailers that sell in the category are valid AI Overview sources: never flag
 them. Use `threshold` = `off-topic`.
 
-**Top queries: flag a query when it is:**
-
-- **Off-topic:** unrelated to the category (a query about a different product that matched a keyword inside another
-  word, such as "ipad" in a fashion use case).
-- **Ambiguous:** a brand or product word with a common other meaning, where the query may not be about the category
-  ("monsoon" the weather, "canada goose" the bird).
-
-When unsure about a query, flag it and start its details with "Unsure:". Use `threshold` = `off-topic or ambiguous`.
+**Top queries: flag only off-topic queries**, ones with no connection to the use case's topic (a query about a
+different product that matched a keyword inside another word, such as "ipad" in a fashion use case; "cv" in a
+design-software use case). Do **not** flag a query for being ambiguous, navigational, a brand name, or because you
+are unsure. Use `threshold` = `off-topic`.
 
 Write `flags_final.csv`: every row of `flags.csv` plus one row per flagged site or query, same columns, with
 `source` = `agent`, `value` = the site or query (plus its share or sessions), the `threshold` above, and `details` =
