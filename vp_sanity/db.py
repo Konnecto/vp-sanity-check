@@ -51,6 +51,8 @@ USE_CASE_PROJECTION = {
     "industry": 1,
     "vantage_point.use_case_context": 1,
     "vantage_point.version": 1,
+    "multi_client_brands": 1,
+    "multi_client_normalization.competitor_name": 1,
 }
 
 

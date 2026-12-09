@@ -347,20 +347,26 @@ def market_shares(report: Dict) -> Dict[str, float]:
     return shares
 
 
-def check_market_share(case: CaseData) -> List[Flag]:
+def check_market_share_dominant(case: CaseData) -> List[Flag]:
+    now = market_shares(case.current)
+    if not now:
+        return []
+    leader, share = max(now.items(), key=lambda item: item[1])
+    if share <= config.MARKET_SHARE_DOMINANT_SHARE:
+        return []
+    return [
+        Flag(
+            config.MARKET_SHARE_DOMINANT,
+            f"{leader} {pct(share)}",
+            f"> {pct(config.MARKET_SHARE_DOMINANT_SHARE, 0)}",
+            "One competitor holds most of the zero-click market share.",
+        )
+    ]
+
+
+def check_market_share_client(case: CaseData) -> List[Flag]:
     flags: List[Flag] = []
     now = market_shares(case.current)
-    if now:
-        leader, share = max(now.items(), key=lambda item: item[1])
-        if share > config.MARKET_SHARE_DOMINANT_SHARE:
-            flags.append(
-                Flag(
-                    config.MARKET_SHARE_DOMINANT,
-                    f"{leader} {pct(share)}",
-                    f"> {pct(config.MARKET_SHARE_DOMINANT_SHARE, 0)}",
-                    "One competitor holds most of the zero-click market share.",
-                )
-            )
     if case.previous and now:
         before = market_shares(case.previous)
         keys = case.keys
@@ -382,6 +388,26 @@ def check_market_share(case: CaseData) -> List[Flag]:
     return flags
 
 
+def check_market_share(case: CaseData) -> List[Flag]:
+    return check_market_share_dominant(case) + check_market_share_client(case)
+
+
+# About the report as a whole: the same for every brand the use case bills.
+REPORT_CHECKS = [
+    check_non_publisher_share,
+    check_minimum_queries,
+    check_top_up,
+    check_repeat_articles,
+    check_market_share_dominant,
+]
+# About one billed client: its AI commissions (its own Partnerize payload), sessions and market share.
+CLIENT_CHECKS = [
+    check_ai_change,
+    check_concentration,
+    check_minimum_sessions,
+    check_zero_vs_last_click,
+    check_market_share_client,
+]
 AUTOMATED_CHECKS = [
     check_non_publisher_share,
     check_ai_change,
@@ -391,13 +417,14 @@ AUTOMATED_CHECKS = [
     check_zero_vs_last_click,
     check_top_up,
     check_repeat_articles,
-    check_market_share,
+    check_market_share_dominant,
+    check_market_share_client,
 ]
 
 
-def run_checks(case: CaseData) -> List[Flag]:
+def run_checks(case: CaseData, checks=None) -> List[Flag]:
     flags: List[Flag] = []
-    for check in AUTOMATED_CHECKS:
+    for check in checks or AUTOMATED_CHECKS:
         flags.extend(check(case))
     return flags
 

@@ -281,8 +281,11 @@ def _sheet_requests(sheet_id: int, title: str, index: int, rows: List[List[str]]
 
 def workbook_requests(tabs: List[Dict], tab_values: Dict[str, List[List[str]]], existing_sheet_ids: List[int], summary_id: int) -> List[Dict]:
     """One batch: add every use case tab, then the Summary in front (its formulas need the tabs to exist), then delete
-    the tabs that were there before."""
-    requests: List[Dict] = []
+    the tabs that were there before. The old tabs are renamed first: Sheets refuses a second tab with the same title."""
+    requests: List[Dict] = [
+        {"updateSheetProperties": {"properties": {"sheetId": sheet_id, "title": f"old-{sheet_id}"}, "fields": "title"}}
+        for sheet_id in existing_sheet_ids
+    ]
     for position, tab in enumerate(tabs):
         requests += _sheet_requests(tab["sheet_id"], tab["tab_title"], position, tab_values[tab["tab_title"]], WIDTHS, statuses=True)
     requests += _sheet_requests(summary_id, SUMMARY_TITLE, 0, summary_rows(tabs), SUMMARY_WIDTHS, statuses=False)

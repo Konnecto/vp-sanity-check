@@ -31,7 +31,7 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - P<N> sanity checks`.
 
 | CSV `check` | What it flags | Threshold |
 |---|---|---|
-| `top_sites_relevance` | Article of a top-20 site unrelated to the brand, the competitors and the topic, attached to the row (agent). General sites (Wikipedia, Reddit) are kept when the page is relevant | off-topic only |
+| `top_sites_relevance` | Article of a top-50 site unrelated to the brand, the competitors and the topic, attached to the row (agent). General sites (Wikipedia, Reddit) are kept when the page is relevant | off-topic only |
 | `top_queries_relevance` | Off-topic query that led to an off-topic article (agent); never flagged on its own | led to off-topic article |
 | `non_publisher_share` | Publishers' share of credit moving month over month | ±20 pp |
 | `ai_commission_change` | Billed AI commissions vs last month, split into TOTAL / INDEX / SHARES and top publishers | ±30% and ±1,000 |
@@ -49,8 +49,11 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - P<N> sanity checks`.
 "This month" is the staging report for the period; "last month" is the staging report for the period before.
 Both come from staging, so a change made in prod after release (a manual fix, a top-up) is not seen.
 AI commissions are computed as Backstage builds the v2 Partnerize payload (`vp_sanity/ai.py`).
-**The client** is every use case competitor named in the dashboard name, plus the report's `client_name`: "Rue La La &
-Gilt" bills both brands together, so their client shares, last-click conversions, sessions and market shares are added. Thresholds live in
+**The client** is billed as Backstage bills it: one Partnerize payload per client. A use case with
+`multi_client_brands` (e.g. "Rue La La & Gilt") bills each brand in `multi_client_normalization` on its own, so the
+client checks (AI change, concentration, sessions, AI vs last-click, client market share) run per brand and their
+findings start with the brand name; the brands' AI is never added. `BILLED_CLIENTS` in `vp_sanity/config.py` limits
+a use case to some brands ("Rue La La & Gilt": Rue La La only). Report-wide checks run once. Thresholds live in
 `vp_sanity/config.py`.
 
 ## Reports

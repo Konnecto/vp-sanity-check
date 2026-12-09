@@ -20,7 +20,7 @@ MARKET_SHARE_CLIENT_SWING = "market_share_client_swing"
 DATA_MISSING = "data_missing"
 
 # How many sites and queries the relevance review (done by the agent, not the script) reads.
-TOP_SITES_N = 20
+TOP_SITES_N = 50
 TOP_QUERIES_N = 30
 ARTICLES_PER_SITE_N = 10  # a top site's articles shown to the agent, most credited first
 QUERIES_PER_ARTICLE_N = 5  # queries that led to an article, most sessions first
@@ -60,6 +60,12 @@ MARKET_SHARE_CLIENT_RELATIVE_CHANGE = 0.50
 # Mirrors Backstage: periods from this label on use the v2 AI commission formula.
 V2_FROM_PERIOD = "2026-08-01"
 MIN_AI_CONVERSIONS = 1
+
+# Use cases whose AI checks cover only some of their brands: use case id -> the brands to check. Without an entry,
+# every brand billed separately (multi_client_brands) is checked. "Rue La La & Gilt": only Rue La La's AI is checked.
+BILLED_CLIENTS = {
+    "68e7a2b4fda4f53e4a3d018c": ["Rue La La"],
+}
 
 # Google Drive: where the agent publishes one Google Sheet per use case, inside the priority's subfolder.
 DRIVE_ROOT_FOLDER = "1mFXVsuM31j2107s12d1rnd85LFUz1F1L"  # "VP Sanity Checks"

@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import config
 from .ai import compute_ai, norm, resolve_cards
-from .checks import CaseData, Flag, relevance_input, run_checks
+from .checks import CLIENT_CHECKS, REPORT_CHECKS, CaseData, Flag, relevance_input, run_checks
 
 CSV_COLUMNS = [
     "priority",
@@ -81,6 +81,34 @@ def client_for(dashboard: str, use_case: Optional[Dict], report_client: str) -> 
     return " & ".join(brands), [name for name in names if name]
 
 
+def billed_clients(use_case: Optional[Dict], report_client: str, use_case_id: str = "") -> List[Tuple[str, List[str]]]:
+    """The clients whose AI is checked, each as (name, every name it goes by in the report).
+
+    Backstage builds one payload per client (buildPartnerizeBody takes a single client name), so a use case whose
+    brands are separate Partnerize campaigns (multi_client_brands, e.g. Gilt and Rue La La) bills each brand on its
+    own: their AI commissions are never added. config.BILLED_CLIENTS limits a use case to some brands. Otherwise the
+    report's client is the one billed.
+    """
+    use_case = use_case or {}
+    competitors = [c for c in use_case.get("competitors") or [] if c.get("name")]
+    brands: List[str] = list(config.BILLED_CLIENTS.get(use_case_id.strip(), []))
+    if not brands and use_case.get("multi_client_brands"):
+        for entry in use_case.get("multi_client_normalization") or []:
+            name = (entry.get("competitor_name") or "").strip()
+            if name and norm(name) not in {norm(brand) for brand in brands}:
+                brands.append(name)
+    if not brands and report_client:
+        brands = [report_client]
+    clients = []
+    for brand in brands:
+        names = [brand]
+        for competitor in competitors:
+            if norm(competitor["name"]) == norm(brand):
+                names.extend(domain.get("domain_label") or "" for domain in competitor.get("domains") or [])
+        clients.append((brand, [name for name in names if name]))
+    return clients
+
+
 def pick_previous(reports: List[Dict], client_name: str) -> Optional[Dict]:
     key = norm(client_name)
     return next((report for report in reports if norm(report.get("client_name")) == key), reports[0] if reports else None)
@@ -136,12 +164,24 @@ def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str)
         if norm(client) != norm(report_client):
             summary["notes"].append(f"report client {report_client!r}; checked as {client!r} (brands named in the dashboard)")
         previous = pick_previous(previous_reports, report_client)
-        ai_now = compute_ai(report, resolve_cards(metrics_now, names), names) if uses_v2 else None
-        ai_before = compute_ai(previous, resolve_cards(metrics_before, names), names) if uses_v2 and previous else None
-        case = CaseData(client, report, ai_now, previous, ai_before, client_names=names)
         staging_id, previous_id = str(report.get("_id", "")), str(previous.get("_id", "")) if previous else ""
-        for flag in run_checks(case):
+        case = CaseData(client, report, None, previous, None, client_names=names)
+        for flag in run_checks(case, REPORT_CHECKS):
             rows.append(flag_row(meta, client, flag, staging_id, previous_id))
+        billed = billed_clients(use_case, report_client, use_case_id)
+        label_brand = len(billed) > 1 or any(norm(brand) != norm(client) for brand, _ in billed)
+        if label_brand:
+            summary["notes"].append("AI checks run for: " + ", ".join(brand for brand, _ in billed))
+        for brand, brand_names in billed:
+            ai_now = compute_ai(report, resolve_cards(metrics_now, brand_names), brand_names) if uses_v2 else None
+            ai_before = (
+                compute_ai(previous, resolve_cards(metrics_before, brand_names), brand_names) if uses_v2 and previous else None
+            )
+            brand_case = CaseData(brand, report, ai_now, previous, ai_before, client_names=brand_names)
+            for flag in run_checks(brand_case, CLIENT_CHECKS):
+                if label_brand:
+                    flag = Flag(flag.check, f"{brand}: {flag.value}", flag.threshold, flag.details)
+                rows.append(flag_row(meta, brand, flag, staging_id, previous_id))
         entry = relevance_input(case, use_case)
         entry.update(
             {

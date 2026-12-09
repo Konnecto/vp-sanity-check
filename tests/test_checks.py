@@ -5,7 +5,7 @@ from datetime import date
 from vp_sanity import config
 from vp_sanity.ai import Card, compute_ai, resolve_cards, round_half_up
 from vp_sanity.checks import CaseData, run_checks
-from vp_sanity.cli import client_for, default_period, previous_period
+from vp_sanity.cli import billed_clients, client_for, default_period, previous_period
 
 CLIENT = "Acme"
 
@@ -151,6 +151,22 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(client_for("Rue La La & Gilt", use_case, "Gilt"), ("Rue La La & Gilt", ["Rue La La", "Gilt", "gilt", "ruelala"]))
         self.assertEqual(client_for("Adobe - Design (US) [For CS only]", {"competitors": [{"name": "Adobe", "domains": [{"domain_label": "adobe"}]}]}, "Adobe"), ("Adobe", ["Adobe", "adobe"]))
         self.assertEqual(client_for("Something else", use_case, "Gilt"), ("Gilt", ["Gilt", "gilt"]))
+
+    def test_billed_clients_one_payload_per_brand(self):
+        competitors = [
+            {"name": "Gilt", "domains": [{"domain_label": "gilt"}]},
+            {"name": "Rue La La", "domains": [{"domain_label": "ruelala"}]},
+        ]
+        multi = {
+            "competitors": competitors,
+            "multi_client_brands": True,
+            "multi_client_normalization": [{"competitor_name": "Gilt"}, {"competitor_name": "Rue La La"}],
+        }
+        # Separate Partnerize campaigns: each brand billed on its own, never added together.
+        self.assertEqual(billed_clients(multi, "Gilt"), [("Gilt", ["Gilt", "gilt"]), ("Rue La La", ["Rue La La", "ruelala"])])
+        self.assertEqual(billed_clients({"competitors": competitors}, "Gilt"), [("Gilt", ["Gilt", "gilt"])])
+        # config.BILLED_CLIENTS: only Rue La La's AI is checked for the Rue La La & Gilt use case.
+        self.assertEqual(billed_clients(multi, "Gilt", "68e7a2b4fda4f53e4a3d018c"), [("Rue La La", ["Rue La La", "ruelala"])])
 
     def test_top_up(self):
         current = report()

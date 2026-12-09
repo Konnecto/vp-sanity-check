@@ -37,9 +37,11 @@ month's staging report with last month's staging report. Never print, log or ech
 stop and ask the user to add it. Never connect to production, never use any other connection string from that
 `.env`, and never query Mongo outside this script.
 
-The client is every use case competitor named in the dashboard name plus the report's client, added together
-(the "Rue La La & Gilt" dashboard bills both brands). `summary.json` notes when this differs from the report's client;
-if a dashboard name lists brands that are not billed together, tell the user.
+Backstage builds one Partnerize payload per client, so AI checks (AI change, concentration, sessions, AI vs
+last-click, the client's market share swing) run once per billed brand. A use case with `multi_client_brands` bills
+each brand of `multi_client_normalization` separately ("Rue La La & Gilt": Gilt and Rue La La, never added); its
+flags read `<brand>: …`. `BILLED_CLIENTS` in `vp_sanity/config.py` limits a use case to some brands (Rue La La & Gilt:
+Rue La La only). Report-wide checks run once. `summary.json` notes the billed brands.
 
 It writes `flags.csv`, `relevance_input.json` and `summary.json` in the run folder. Rows with check `data_missing`
 are real findings (no staging report, or the check failed): keep them.
@@ -50,7 +52,7 @@ Read `relevance_input.json`. For each entry (one per use case and client), use `
 `industry`, `product_keywords` and `competitors` to understand the category. Clients never see the queries, only the
 sites and articles credited, so the review is about articles.
 
-**Top sites: flag off-topic articles.** `top_sites` holds the top 20 sites by share of credit, each with its most
+**Top sites: flag off-topic articles.** `top_sites` holds the top 50 sites by share of credit, each with its most
 credited `articles` (URL, sessions, and the `queries` that led to it). Judge the article, never the site:
 
 - **Keep (never flag)** an article about the client brand, any competitor, or the use case topic, whatever the site.
