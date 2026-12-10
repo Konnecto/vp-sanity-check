@@ -20,7 +20,7 @@ MARKET_SHARE_CLIENT_SWING = "market_share_client_swing"
 DATA_MISSING = "data_missing"
 
 # How many sites and queries the relevance review (done by the agent, not the script) reads.
-TOP_SITES_N = 50
+TOP_SITES_N = None  # None: every site in the report (the Benchmark's "All websites" tab), not only the top ones
 TOP_QUERIES_N = 30
 ARTICLES_PER_SITE_N = 10  # a top site's articles shown to the agent, most credited first
 QUERIES_PER_ARTICLE_N = 5  # queries that led to an article, most sessions first

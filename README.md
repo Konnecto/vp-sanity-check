@@ -16,7 +16,7 @@ In Claude Code, from this folder:
 ```
 
 The agent reads the newest "Data Refresh - Advertiser Clients" tab of the refresh sheet, runs the automated checks,
-reviews the top sites and queries for relevance, and publishes one workbook per priority (a tab per use case) to the
+reviews every site and the top queries for relevance, and publishes one workbook per priority (a tab per use case) to the
 [VP Sanity Checks](https://drive.google.com/drive/folders/1mFXVsuM31j2107s12d1rnd85LFUz1F1L) Drive folder, in the
 priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - P<N> sanity checks`.
 
@@ -31,7 +31,7 @@ priority's subfolder (`P0` … `P4`), titled `<Mon YYYY> - P<N> sanity checks`.
 
 | CSV `check` | What it flags | Threshold |
 |---|---|---|
-| `top_sites_relevance` | Article of a top-50 site unrelated to the brand, the competitors and the topic, attached to the row (agent). General sites (Wikipedia, Reddit) are kept when the page is relevant | off-topic only |
+| `top_sites_relevance` | Article of any site in the report (all websites, not only the top) unrelated to the brand, the competitors and the topic, attached to the row (agent). General sites (Wikipedia, Reddit) are kept when the page is relevant | off-topic only |
 | `top_queries_relevance` | Off-topic query that led to an off-topic article (agent); never flagged on its own | led to off-topic article |
 | `non_publisher_share` | Publishers' share of credit moving month over month | ±20 pp |
 | `ai_commission_change` | Billed AI commissions vs last month, split into TOTAL / INDEX / SHARES and top publishers | ±30% and ±1,000 |

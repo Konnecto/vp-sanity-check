@@ -46,14 +46,17 @@ Rue La La only). Report-wide checks run once. `summary.json` notes the billed br
 It writes `flags.csv`, `relevance_input.json` and `summary.json` in the run folder. Rows with check `data_missing`
 are real findings (no staging report, or the check failed): keep them.
 
-## 3. Judge the top sites and queries (your part)
+## 3. Judge the sites and top queries (your part)
 
 Read `relevance_input.json`. For each entry (one per use case and client), use `use_case_name`, `use_case_context`,
 `industry`, `product_keywords` and `competitors` to understand the category. Clients never see the queries, only the
 sites and articles credited, so the review is about articles.
 
-**Top sites: flag off-topic articles.** `top_sites` holds the top 50 sites by share of credit, each with its most
-credited `articles` (URL, sessions, and the `queries` that led to it). Judge the article, never the site:
+**Sites: flag off-topic articles.** `sites` holds every site in the report (what the Benchmark's "All websites" tab
+shows, often 300–600), ranked by share of credit (`rank`), each with its most credited `articles` (URL, sessions, and
+the `queries` that led to it). Review all of them, not only the top ones: off-topic pages usually sit far down the
+list with a tiny share (school or bank holiday dates, council pages, IMDb, job boards). Work one entry at a time, and
+read the URLs of every site; open a page only when the URL is unclear. Judge the article, never the site:
 
 - **Keep (never flag)** an article about the client brand, any competitor, or the use case topic, whatever the site.
   General sites are wanted when the page is relevant: a Wikipedia page on a competitor or a product in the category, a

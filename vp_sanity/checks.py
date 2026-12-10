@@ -455,8 +455,9 @@ def _top(counts: Dict[str, float], n: int) -> List[Dict]:
 
 
 def relevance_input(case: CaseData, use_case: Optional[Dict]) -> Dict:
-    """What the agent reviews: top sites with their articles (and the queries behind each), and top queries with the
-    articles they led to. Off-topic articles are flagged; a query is flagged only if it led to one."""
+    """What the agent reviews: every site in the report (ranked by share of credit) with its articles and the queries
+    behind each, and the top queries with the articles they led to. Off-topic articles are flagged; a query is flagged
+    only if it led to one."""
     use_case = use_case or {}
     table = sorted(
         case.current.get("soft_affiliation_table") or [],
@@ -511,15 +512,16 @@ def relevance_input(case: CaseData, use_case: Optional[Dict]) -> Dict:
         "country": use_case.get("country"),
         "product_keywords": use_case.get("product_keywords") or [],
         "competitors": [competitor.get("name") for competitor in use_case.get("competitors") or []],
-        "top_sites": [
+        "sites": [
             {
+                "rank": rank,
                 "site": item.get("affiliate"),
                 "is_publisher": item.get("is_affiliate") is True,
                 "share": round(float(item.get("soft_affiliation_share") or 0), 4),
                 "article_count": len(item.get("articles") or []),
                 "articles": site_articles(item),
             }
-            for item in table
+            for rank, item in enumerate(table, 1)
         ],
         "top_queries": queries,
     }

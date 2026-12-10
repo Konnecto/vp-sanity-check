@@ -4,7 +4,7 @@ from datetime import date
 
 from vp_sanity import config
 from vp_sanity.ai import Card, compute_ai, resolve_cards, round_half_up
-from vp_sanity.checks import CaseData, run_checks
+from vp_sanity.checks import CaseData, relevance_input, run_checks
 from vp_sanity.cli import billed_clients, client_for, default_period, previous_period
 
 CLIENT = "Acme"
@@ -167,6 +167,18 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(billed_clients({"competitors": competitors}, "Gilt"), [("Gilt", ["Gilt", "gilt"])])
         # config.BILLED_CLIENTS: only Rue La La's AI is checked for the Rue La La & Gilt use case.
         self.assertEqual(billed_clients(multi, "Gilt", "68e7a2b4fda4f53e4a3d018c"), [("Rue La La", ["Rue La La", "ruelala"])])
+
+    def test_relevance_input_lists_every_site(self):
+        table = [
+            {"affiliate": f"site{i}", "soft_affiliation_share": 1 / (i + 1), "is_affiliate": i % 2 == 0, "articles": [f"https://site{i}.com/a"]}
+            for i in range(120)
+        ]
+        per_query = [{"query": "q", "results": [{"url": "https://site119.com/a", "competitor": CLIENT, "attributed_sessions": 0.01}]}]
+        entry = relevance_input(CaseData(CLIENT, report(table=table, per_query=per_query), None, None, None), {})
+        self.assertEqual(len(entry["sites"]), 120)
+        last = entry["sites"][-1]
+        self.assertEqual((last["rank"], last["site"]), (120, "site119"))
+        self.assertEqual(last["articles"], [{"url": "https://site119.com/a", "sessions": 0.01, "queries": ["q"]}])
 
     def test_top_up(self):
         current = report()

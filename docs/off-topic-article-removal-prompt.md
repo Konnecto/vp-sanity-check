@@ -2,7 +2,7 @@
 
 ## Context
 
-Every month, before each priority's VP release, the sanity check (`vp-sanity-check` repo) reviews the top 50 sites of
+Every month, before each priority's VP release, the sanity check (`vp-sanity-check` repo) reviews every site of
 every use case's staging report. An article whose subject has nothing to do with the client, its competitors or the
 use case topic is flagged as **off-topic**. An example is a Wikipedia page on Baudelaire's *Les Fleurs du mal*,
 credited to the query "fleur du mal" in a fashion use case where Fleur du Mal is a lingerie brand.

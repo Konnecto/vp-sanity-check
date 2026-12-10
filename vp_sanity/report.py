@@ -26,7 +26,7 @@ from typing import Dict, List, Optional
 from . import config
 
 CHECK_LABELS = {
-    config.TOP_SITES: "Top sites relevance",
+    config.TOP_SITES: "Sites relevance",
     config.TOP_QUERIES: "Top queries relevance",
     config.NON_PUBLISHER_SHARE: "Non-publisher share of credit",
     config.AI_CHANGE: "AI commission change",
