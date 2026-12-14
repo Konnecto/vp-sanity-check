@@ -1,7 +1,10 @@
-"""Turn a run's final flags into one Google Sheets workbook per priority: a Summary tab, then one tab per use case.
+"""Turn one bot's final flags into one Google Sheets workbook per priority: a Summary tab, then one tab per use case.
 
-    python -m vp_sanity.report --flags runs/2026-11-01-p0/flags_final.csv --period 2026-11-01 \\
-        [--existing-sheet-ids 0,1234] [--keep runs/2026-11-01-p0/keep.json]
+    python -m vp_sanity.report --bot sanity --flags runs/2026-11-01-p0/sanity/flags_final.csv --period 2026-11-01 \\
+        [--existing-sheet-ids 0,1234] [--keep runs/2026-11-01-p0/sanity/keep.json]
+    python -m vp_sanity.report --bot ai --flags runs/2026-11-01-p0/ai/flags.csv --period 2026-11-01 ...
+
+Each bot has its own workbook, "<Mon YYYY> - P<N> <config.BOTS[bot]['workbook']>", in the same priority folder.
 
 Writes, beside the flags file, sheets/<priority>.batch.json: the complete `requests` list for one Sheets
 batchUpdate that builds the workbook (adds every tab with its values, formatting and Status dropdown, and deletes the
@@ -37,6 +40,7 @@ CHECK_LABELS = {
     config.ZERO_VS_LAST_CLICK: "Zero-click vs last-click",
     config.TOP_UP: "Top-up rows",
     config.REPEAT_ARTICLES: "Repeat articles",
+    config.GAP_HOMEPAGE: "Gap analysis: homepage, not an article",
     config.MARKET_SHARE_DOMINANT: "Market share: dominant competitor",
     config.MARKET_SHARE_CLIENT_SWING: "Market share: client swing",
     config.DATA_MISSING: "Data missing",
@@ -54,6 +58,7 @@ CHECK_ORDER = [
     config.MIN_SESSIONS,
     config.TOP_SITES,
     config.TOP_QUERIES,
+    config.GAP_HOMEPAGE,
     config.MARKET_SHARE_DOMINANT,
     config.MARKET_SHARE_CLIENT_SWING,
     config.REPEAT_ARTICLES,
@@ -83,8 +88,8 @@ def priority_folder(priority: str) -> str:
     return f"P{priority}" if priority else "No priority"
 
 
-def workbook_title(period: str, folder: str) -> str:
-    return f"{month_label(period)} - {folder} sanity checks"
+def workbook_title(period: str, folder: str, bot: str = config.BOT_SANITY) -> str:
+    return f"{month_label(period)} - {folder} {config.BOTS[bot]['workbook']}"
 
 
 def tab_title(name: str, taken: set) -> str:
@@ -301,6 +306,7 @@ def build_workbooks(
     previous: Optional[Dict[str, List[List[str]]]] = None,
     existing_sheet_ids: Optional[List[int]] = None,
     id_base: Optional[int] = None,
+    bot: str = config.BOT_SANITY,
 ) -> List[Dict]:
     """Writes <folder>.batch.json per priority and workbooks.json; returns the workbook descriptions."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -343,7 +349,8 @@ def build_workbooks(
         workbooks.append(
             {
                 "priority_folder": folder,
-                "workbook_title": workbook_title(period, folder),
+                "bot": bot,
+                "workbook_title": workbook_title(period, folder, bot),
                 "batch_file": str(batch_path),
                 "summary_sheet_id": summary_id,
                 "tabs": tabs,
@@ -355,8 +362,11 @@ def build_workbooks(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="One workbook per priority (Summary + a tab per use case) from a run's flags.")
+    parser.add_argument("--bot", required=True, choices=sorted(config.BOTS), help="Whose workbook to build.")
     parser.add_argument("--flags", required=True, type=Path, help="The run's final flags CSV (automated + agent rows).")
-    parser.add_argument("--use-cases", type=Path, default=None, help="Default: use_cases.csv beside the flags file.")
+    parser.add_argument(
+        "--use-cases", type=Path, default=None, help="Default: use_cases.csv beside the flags file, or in its parent folder."
+    )
     parser.add_argument("--period", required=True, help="Report period label, e.g. 2026-11-01.")
     parser.add_argument("--out-dir", type=Path, default=None, help="Default: a sheets/ folder beside the flags file.")
     parser.add_argument(
@@ -366,14 +376,22 @@ def main() -> int:
     )
     parser.add_argument("--keep", type=Path, default=None, help='JSON {"<tab title>": [[header], [row], ...]} of the published tabs.')
     args = parser.parse_args()
-    use_cases_path = args.use_cases or args.flags.parent / "use_cases.csv"
+    use_cases_path = args.use_cases or next(
+        (path for path in (args.flags.parent / "use_cases.csv", args.flags.parent.parent / "use_cases.csv") if path.exists()),
+        args.flags.parent / "use_cases.csv",
+    )
     with args.flags.open(newline="") as handle:
         flags = list(csv.DictReader(handle))
+    allowed = set(config.BOTS[args.bot]["checks"])
+    stray = sorted({row["check"] for row in flags} - allowed)
+    if stray:
+        parser.error(f"{args.flags} has checks the {args.bot} bot doesn't own: {', '.join(stray)}")
     with use_cases_path.open(newline="") as handle:
         use_cases = [row for row in csv.DictReader(handle) if (row.get("use_case_id") or "").strip()]
     existing = [int(value) for value in args.existing_sheet_ids.split(",") if value.strip()]
     previous = json.loads(args.keep.read_text()) if args.keep else None
-    workbooks = build_workbooks(flags, use_cases, args.period, args.out_dir or args.flags.parent / "sheets", previous, existing)
+    out_dir = args.out_dir or args.flags.parent / "sheets"
+    workbooks = build_workbooks(flags, use_cases, args.period, out_dir, previous, existing, bot=args.bot)
     for book in workbooks:
         print(f"{book['priority_folder']} | {book['workbook_title']} | {book['batch_file']}")
         for tab in book["tabs"]:

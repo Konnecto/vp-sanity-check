@@ -1,10 +1,16 @@
-"""Run the automated checks for a list of use cases and write the flags CSV. Reads staging only.
+"""Run one bot's automated checks for a list of use cases and write the flags CSV. Reads staging only.
 
-    python -m vp_sanity.cli --use-cases runs/2026-11-01-p0/use_cases.csv --priority 0
+    python -m vp_sanity.cli --bot ai --use-cases runs/2026-11-01-p0/use_cases.csv --priority 0
+    python -m vp_sanity.cli --bot sanity --use-cases runs/2026-11-01-p0/use_cases.csv --priority 0
 
-The use-case list comes from the refresh sheet (the agent writes it). Output, in the same folder:
+Two bots (config.BOTS):
+    ai      the AI commissions bot: AI commission change, publisher concentration, minimum sessions, zero-click vs
+            last-click, run once per billed brand
+    sanity  every other check, plus relevance_input.json for the agent's review of sites and queries
+
+The use-case list comes from the refresh sheet (the agent writes it). Output, in <use cases folder>/<bot>/:
     flags.csv             one row per flag from the automated checks
-    relevance_input.json  top sites and queries per use case, for the agent's relevance review
+    relevance_input.json  sanity bot only: every site and the top queries per use case, for the agent's review
     summary.json          what was checked and what was missing
 """
 from __future__ import annotations
@@ -20,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import config
 from .ai import compute_ai, norm, resolve_cards
-from .checks import CLIENT_CHECKS, REPORT_CHECKS, CaseData, Flag, relevance_input, run_checks
+from .checks import AI_CLIENT_CHECKS, REPORT_CHECKS, SANITY_CLIENT_CHECKS, CaseData, Flag, relevance_input, run_checks
 
 CSV_COLUMNS = [
     "priority",
@@ -122,7 +128,7 @@ def flag_row(meta: Dict[str, str], client: str, flag: Flag, staging_id: str = ""
         "client_name": client,
         "check": flag.check,
         "value": flag.value,
-        "article": "",
+        "article": flag.article,
         "threshold": flag.threshold,
         "details": flag.details,
         "staging_report_id": staging_id,
@@ -131,8 +137,8 @@ def flag_row(meta: Dict[str, str], client: str, flag: Flag, staging_id: str = ""
     }
 
 
-def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str):
-    """Returns (csv rows, relevance entries, summary entry) for one use case."""
+def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str, bot: str = config.BOT_SANITY):
+    """Returns (csv rows, relevance entries, summary entry) for one use case, with the checks of one bot."""
     from .db import fetch_publisher_metrics, fetch_reports, fetch_use_case
 
     use_case_id = meta["use_case_id"].strip()
@@ -152,10 +158,11 @@ def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str)
     if not previous_reports:
         summary["notes"].append(f"no staging report for {prev_period}: month-over-month checks skipped")
     use_case = fetch_use_case(staging, use_case_id)
-    uses_v2 = period >= config.V2_FROM_PERIOD
+    is_ai = bot == config.BOT_AI
+    uses_v2 = is_ai and period >= config.V2_FROM_PERIOD
     metrics_now = fetch_publisher_metrics(staging, use_case_id, period) if uses_v2 else []
     metrics_before = fetch_publisher_metrics(staging, use_case_id, prev_period) if uses_v2 and previous_reports else []
-    if not uses_v2:
+    if is_ai and not uses_v2:
         summary["notes"].append("period before the v2 AI formula: AI checks skipped")
 
     for report in current_reports:
@@ -166,33 +173,36 @@ def check_use_case(staging, meta: Dict[str, str], period: str, prev_period: str)
         previous = pick_previous(previous_reports, report_client)
         staging_id, previous_id = str(report.get("_id", "")), str(previous.get("_id", "")) if previous else ""
         case = CaseData(client, report, None, previous, None, client_names=names)
-        for flag in run_checks(case, REPORT_CHECKS):
-            rows.append(flag_row(meta, client, flag, staging_id, previous_id))
+        if not is_ai:
+            for flag in run_checks(case, REPORT_CHECKS):
+                rows.append(flag_row(meta, client, flag, staging_id, previous_id))
         billed = billed_clients(use_case, report_client, use_case_id)
         label_brand = len(billed) > 1 or any(norm(brand) != norm(client) for brand, _ in billed)
         if label_brand:
-            summary["notes"].append("AI checks run for: " + ", ".join(brand for brand, _ in billed))
+            summary["notes"].append("client checks run for: " + ", ".join(brand for brand, _ in billed))
+        client_checks = AI_CLIENT_CHECKS if is_ai else SANITY_CLIENT_CHECKS
         for brand, brand_names in billed:
             ai_now = compute_ai(report, resolve_cards(metrics_now, brand_names), brand_names) if uses_v2 else None
             ai_before = (
                 compute_ai(previous, resolve_cards(metrics_before, brand_names), brand_names) if uses_v2 and previous else None
             )
             brand_case = CaseData(brand, report, ai_now, previous, ai_before, client_names=brand_names)
-            for flag in run_checks(brand_case, CLIENT_CHECKS):
+            for flag in run_checks(brand_case, client_checks):
                 if label_brand:
-                    flag = Flag(flag.check, f"{brand}: {flag.value}", flag.threshold, flag.details)
+                    flag = Flag(flag.check, f"{brand}: {flag.value}", flag.threshold, flag.details, flag.article)
                 rows.append(flag_row(meta, brand, flag, staging_id, previous_id))
-        entry = relevance_input(case, use_case)
-        entry.update(
-            {
-                "use_case_id": use_case_id,
-                "use_case_name": meta.get("dashboard", ""),
-                "priority": meta.get("priority", ""),
-                "staging_report_id": staging_id,
-                "previous_report_id": previous_id,
-            }
-        )
-        relevance.append(entry)
+        if not is_ai:
+            entry = relevance_input(case, use_case)
+            entry.update(
+                {
+                    "use_case_id": use_case_id,
+                    "use_case_name": meta.get("dashboard", ""),
+                    "priority": meta.get("priority", ""),
+                    "staging_report_id": staging_id,
+                    "previous_report_id": previous_id,
+                }
+            )
+            relevance.append(entry)
         summary["reports"] += 1
     summary["flags"] = len(rows)
     return rows, relevance, summary
@@ -207,10 +217,16 @@ def write_csv(path: Path, rows: List[Dict[str, str]]):
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="VP monthly sanity checks (read-only).")
+    parser.add_argument(
+        "--bot",
+        required=True,
+        choices=sorted(config.BOTS),
+        help="ai: the AI commission checks. sanity: every other check, plus input for the relevance review.",
+    )
     parser.add_argument("--use-cases", required=True, type=Path, help="CSV with use_case_id, dashboard, priority, ...")
     parser.add_argument("--priority", help="Only rows with this priority (e.g. 0). Default: every row in the file.")
     parser.add_argument("--period", default=None, help="Report period label, e.g. 2026-11-01. Default: last month.")
-    parser.add_argument("--out-dir", type=Path, default=None, help="Default: the use-cases file's folder.")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Default: <the use-cases file's folder>/<bot>.")
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[2] / ".env")
     parser.add_argument("--staging-env", default=config.ENV_STAGING, help="Name of the staging connection string.")
     args = parser.parse_args(argv)
@@ -219,7 +235,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     period = args.period or default_period()
     prev_period = previous_period(period)
-    out_dir = args.out_dir or args.use_cases.parent
+    out_dir = args.out_dir or args.use_cases.parent / args.bot
     out_dir.mkdir(parents=True, exist_ok=True)
     use_cases = read_use_cases(args.use_cases, args.priority)
     if not use_cases:
@@ -233,7 +249,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         for meta in use_cases:
             try:
-                rows, relevance, summary = check_use_case(staging, meta, period, prev_period)
+                rows, relevance, summary = check_use_case(staging, meta, period, prev_period, args.bot)
             except Exception as error:  # one broken use case must not stop the run
                 rows, relevance = [
                     flag_row(meta, "", Flag(config.DATA_MISSING, "check failed", "runs cleanly", f"{type(error).__name__}: {error}"))
@@ -247,10 +263,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         staging.close()
 
     write_csv(out_dir / "flags.csv", all_rows)
-    (out_dir / "relevance_input.json").write_text(json.dumps(all_relevance, indent=2, default=str))
-    (out_dir / "summary.json").write_text(
-        json.dumps({"period": period, "previous_period": prev_period, "priority": args.priority, "use_cases": summaries}, indent=2)
-    )
+    if args.bot == config.BOT_SANITY:
+        (out_dir / "relevance_input.json").write_text(json.dumps(all_relevance, indent=2, default=str))
+    summary = {"bot": args.bot, "period": period, "previous_period": prev_period, "priority": args.priority, "use_cases": summaries}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print(f"Wrote {len(all_rows)} flags for {len(use_cases)} use cases to {out_dir}", file=sys.stderr)
     return 0
 

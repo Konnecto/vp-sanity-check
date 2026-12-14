@@ -291,3 +291,55 @@ class ReportTest(unittest.TestCase):
         rows = {row[0]: row for row in self.tab_values(batches["P0"], books[0]["tabs"][0]["sheet_id"])}
         self.assertEqual(rows["Zero-click vs last-click"][6:], ["APPROVED", "known review site"])
         self.assertEqual(rows["Top-up rows"][6:], ["TO DO", ""])
+
+    def test_ai_bot_has_its_own_workbook(self):
+        import tempfile
+        from pathlib import Path
+        from vp_sanity.report import build_workbooks
+
+        flags = [{"use_case_id": "a1", "check": config.AI_CHANGE, "value": "1 -> 2", "threshold": "t", "details": "y", "source": "script"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            books = build_workbooks(flags, [{"use_case_id": "a1", "dashboard": "Adobe", "priority": "1"}], "2026-11-01", Path(tmp), bot=config.BOT_AI)
+        self.assertEqual(books[0]["workbook_title"], "Nov 2026 - P1 AI commission checks")
+
+
+class BotSplitTest(unittest.TestCase):
+    def test_every_check_belongs_to_exactly_one_bot(self):
+        ai, sanity = (set(config.BOTS[bot]["checks"]) for bot in (config.BOT_AI, config.BOT_SANITY))
+        self.assertEqual(ai & sanity, {config.DATA_MISSING})
+        self.assertEqual(ai, {config.AI_CHANGE, config.CONCENTRATION_PUBLISHER, config.MIN_SESSIONS, config.ZERO_VS_LAST_CLICK, config.DATA_MISSING})
+        from vp_sanity.report import CHECK_LABELS
+
+        self.assertEqual(ai | sanity, set(CHECK_LABELS))
+
+    def test_check_lists_match_the_bots(self):
+        from vp_sanity.checks import AI_CLIENT_CHECKS, AUTOMATED_CHECKS, REPORT_CHECKS, SANITY_CLIENT_CHECKS
+
+        self.assertEqual(len(AUTOMATED_CHECKS), len(set(AUTOMATED_CHECKS)))
+        self.assertEqual(
+            [check.__name__ for check in AI_CLIENT_CHECKS],
+            ["check_ai_change", "check_concentration_publisher", "check_minimum_sessions", "check_zero_vs_last_click"],
+        )
+        self.assertNotIn("check_ai_change", [check.__name__ for check in REPORT_CHECKS + SANITY_CLIENT_CHECKS])
+
+
+class GapHomepageTest(unittest.TestCase):
+    def test_homepages_are_flagged_articles_are_not(self):
+        from vp_sanity.checks import is_homepage
+
+        for url in ["https://www.cbsnews.com/", "https://www.cbsnews.com", "cbsnews.com", "https://www.apple.com/en-us/",
+                    "https://www.nike.com/GB/index.html", "https://www.expedia.co.uk/?googsrc=ai-uk"]:
+            self.assertTrue(is_homepage(url), url)
+        for url in ["https://www.cbsnews.com/news/best-luggage/", "https://en.wikipedia.org/wiki/Suitcase", "", None,
+                    "https://www.away.com/uk/suitcases"]:
+            self.assertFalse(is_homepage(url), url)
+
+    def test_one_flag_per_homepage_row(self):
+        report = {"citation_gap_analysis": [
+            {"article": "https://www.cbsnews.com/", "publisher": "cbsnews"},
+            {"article": "https://www.cbsnews.com/news/best-luggage/", "publisher": "cbsnews"},
+            {"article": "https://www.forbes.com/en-us/", "publisher": "forbes"},
+        ]}
+        flags = [f for f in run_checks(CaseData("Away", report, None)) if f.check == config.GAP_HOMEPAGE]
+        self.assertEqual([(f.value, f.article) for f in flags],
+                         [("cbsnews homepage (row 1)", "https://www.cbsnews.com/"), ("forbes homepage (row 3)", "https://www.forbes.com/en-us/")])

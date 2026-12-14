@@ -15,9 +15,37 @@ MIN_SESSIONS = "minimum_sessions"
 ZERO_VS_LAST_CLICK = "zero_vs_last_click"
 TOP_UP = "top_up_rows"
 REPEAT_ARTICLES = "repeat_articles"
+GAP_HOMEPAGE = "gap_analysis_homepage"
 MARKET_SHARE_DOMINANT = "market_share_dominant"
 MARKET_SHARE_CLIENT_SWING = "market_share_client_swing"
 DATA_MISSING = "data_missing"
+
+# The two bots. Each runs its own checks and publishes its own workbook per priority and month, titled
+# "<Mon YYYY> - P<N> <workbook>", into the same priority folder. data_missing belongs to both.
+BOT_AI = "ai"
+BOT_SANITY = "sanity"
+BOTS = {
+    BOT_AI: {
+        "workbook": "AI commission checks",
+        "checks": [AI_CHANGE, CONCENTRATION_PUBLISHER, MIN_SESSIONS, ZERO_VS_LAST_CLICK, DATA_MISSING],
+    },
+    BOT_SANITY: {
+        "workbook": "sanity checks",
+        "checks": [
+            TOP_SITES,
+            TOP_QUERIES,
+            NON_PUBLISHER_SHARE,
+            CONCENTRATION_QUERY,
+            MIN_QUERIES,
+            TOP_UP,
+            REPEAT_ARTICLES,
+            GAP_HOMEPAGE,
+            MARKET_SHARE_DOMINANT,
+            MARKET_SHARE_CLIENT_SWING,
+            DATA_MISSING,
+        ],
+    },
+}
 
 # How many sites and queries the relevance review (done by the agent, not the script) reads.
 TOP_SITES_N = None  # None: every site in the report (the Benchmark's "All websites" tab), not only the top ones
@@ -52,6 +80,10 @@ ZERO_VS_LAST_CLICK_MIN_PUBLISHERS = 3
 # Repeat articles: share of the top N gap articles that were also in last month's report.
 REPEAT_ARTICLES_TOP_N = 20
 REPEAT_ARTICLES_SHARE = 0.50
+
+# Gap analysis rows whose article is a site's homepage, not an article. A path made only of these segments (any
+# case) still counts as the homepage: a locale (en, en-us, de_de) or one of GAP_HOMEPAGE_SEGMENTS.
+GAP_HOMEPAGE_SEGMENTS = {"index.html", "index.htm", "index.php", "home", "homepage"}
 
 # Market share.
 MARKET_SHARE_DOMINANT_SHARE = 0.70

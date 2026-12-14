@@ -1,12 +1,14 @@
 ---
 name: vp-sanity
-description: Run the monthly Vantage Point sanity checks for one priority (e.g. "/vp-sanity p0") the day before that priority's release, and publish one workbook per priority (a tab per use case) to Google Drive. Reads staging Mongo only; never touches production.
+description: Run the monthly Vantage Point sanity checks (everything except AI commissions) for one priority (e.g. "/vp-sanity p0") the day before that priority's release, review every site for off-topic articles, and publish one workbook per priority (a tab per use case) to Google Drive. The AI commission checks are a separate bot, /vp-ai-commissions. Reads staging Mongo only; never touches production.
 ---
 
 # VP monthly sanity check
 
-Run every check from the "Monthly VP release QA plan" doc for the use cases of one priority, and hand back one CSV
-with a row per flag. Nothing here writes to Mongo or to the sheet, and nothing reads production: staging only.
+This is the **sanity bot**: every check from the "Monthly VP release QA plan" doc except the AI commission checks,
+plus your review of the sites and queries, for the use cases of one priority. The AI commission checks (AI change,
+publisher concentration, minimum sessions, zero-click vs last-click) belong to the AI commissions bot,
+`/vp-ai-commissions`, which publishes its own workbook. Don't run them here. Nothing here writes to Mongo or to the sheet, and nothing reads production: staging only.
 
 The argument is the priority: `p0`, `p1`, … or `0`, `1`, … Optional second argument: the report period label
 (`2026-11-01`). Without it, the period is last month.
@@ -20,7 +22,7 @@ All paths below are relative to this repository's root (the folder holding `vp_s
   in the name). Tell the user which tab you used.
 - Read columns `Dashboard`, `Use case ID`, `Type`, `Prio`, `Deadline`, `Notes / Key comments`. Keep the rows whose
   `Prio` equals the priority number. Check every type (client, CS, sales, AI commissioning, copies).
-- Write them to `runs/<period>-p<N>/use_cases.csv` with the header
+- Write them to `runs/<period>-p<N>/use_cases.csv` (shared with the AI commissions bot; overwrite it) with the header
   `use_case_id,dashboard,priority,type,deadline,notes` (quote fields; notes can hold commas).
 - No matching rows → stop and tell the user.
 
@@ -29,7 +31,7 @@ All paths below are relative to this repository's root (the folder holding `vp_s
 First run only: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 
 ```
-.venv/bin/python -m vp_sanity.cli --use-cases runs/<period>-p<N>/use_cases.csv --priority <N> [--period <period>]
+.venv/bin/python -m vp_sanity.cli --bot sanity --use-cases runs/<period>-p<N>/use_cases.csv --priority <N> [--period <period>]
 ```
 
 It reads `MONGO_TITAN_STAGING_CONNECTION_STRING` from the `.env` one folder above this repository and compares this
@@ -37,13 +39,14 @@ month's staging report with last month's staging report. Never print, log or ech
 stop and ask the user to add it. Never connect to production, never use any other connection string from that
 `.env`, and never query Mongo outside this script.
 
-Backstage builds one Partnerize payload per client, so AI checks (AI change, concentration, sessions, AI vs
-last-click, the client's market share swing) run once per billed brand. A use case with `multi_client_brands` bills
-each brand of `multi_client_normalization` separately ("Rue La La & Gilt": Gilt and Rue La La, never added); its
+The client checks (query concentration, the client's market share swing) run once per billed brand, as Backstage
+bills them. A use case with `multi_client_brands` checks each brand of `multi_client_normalization` separately; its
 flags read `<brand>: …`. `BILLED_CLIENTS` in `vp_sanity/config.py` limits a use case to some brands (Rue La La & Gilt:
 Rue La La only). Report-wide checks run once. `summary.json` notes the billed brands.
 
-It writes `flags.csv`, `relevance_input.json` and `summary.json` in the run folder. Rows with check `data_missing`
+It writes `flags.csv`, `relevance_input.json` and `summary.json` in `runs/<period>-p<N>/sanity/` (the bot's folder;
+every path below is in it). Rows with check `gap_analysis_homepage` are gap analysis rows whose article is a homepage, not an article
+("Irrelevant articles in gap analysis" in QA): the row should be removed from the gap analysis. Rows with check `data_missing`
 are real findings (no staging report, or the check failed): keep them.
 
 ## 3. Judge the sites and top queries (your part)
@@ -90,7 +93,8 @@ entry.
 
 Before the first Drive or Sheets call, load the `google-workspace` skill.
 
-Each priority gets **one workbook per month** in its Drive folder, titled `<Mon YYYY> - P<N> sanity checks`: a
+Each priority gets **one sanity workbook per month** in its Drive folder, titled `<Mon YYYY> - P<N> sanity checks`
+(the AI commissions bot's workbook, `… AI commission checks`, sits beside it; never touch it here): a
 `Summary` tab (each use case linked to its tab, with live counts of flags per Status), then one tab per use case
 named after its dashboard. Each use case tab has the columns Check, Finding, Article, Threshold, Details, Found by,
 **Status**, **Comments**. Ori and Ayelet use Status (`TO DO`, `IN PROGRESS`, `FIXED`, `APPROVED`) and Comments, so
@@ -103,13 +107,13 @@ never lose what they wrote.
    - Not there: Drive `create_file` with `contentMimeType: application/vnd.google-apps.spreadsheet`,
      `parentId` = the folder, `title` = the workbook title (no content).
    - There (a re-run for the same month): read every use case tab's `A:H` with `get_values` and save them to
-     `runs/<period>-p<N>/keep.json` as `{"<tab title>": <values array>}`.
+     `runs/<period>-p<N>/sanity/keep.json` as `{"<tab title>": <values array>}`.
    - Either way, read its tabs with `get_spreadsheet` (`fields: ["sheets.properties"]`) and note **every** `sheetId`.
 3. **Build the batch:**
 
    ```
-   .venv/bin/python -m vp_sanity.report --flags runs/<period>-p<N>/flags_final.csv --period <period> \
-       --existing-sheet-ids <all sheetIds, comma-separated> [--keep runs/<period>-p<N>/keep.json]
+   .venv/bin/python -m vp_sanity.report --bot sanity --flags runs/<period>-p<N>/sanity/flags_final.csv \
+       --period <period> --existing-sheet-ids <all sheetIds, comma-separated> [--keep runs/<period>-p<N>/sanity/keep.json]
    ```
 
    It writes `sheets/P<N>.batch.json` (and `sheets/workbooks.json`). New rows get Status `TO DO`; rows still flagged
@@ -123,6 +127,6 @@ never lose what they wrote.
 ## 5. Hand back
 
 Reply with: the tab and period used, how many use cases were checked and how many have flags, a short table of flag
-counts per check, the use cases that need attention first (data missing, AI change, top-up, off-topic sites or
-queries), anything from `summary.json` notes, and a link to the priority's workbook.
+counts per check, the use cases that need attention first (data missing, top-up, off-topic sites or queries,
+gap analysis homepages to remove), anything from `summary.json` notes, and a link to the priority's workbook.
 Keep it short; the sheets hold the detail.

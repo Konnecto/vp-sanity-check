@@ -6,6 +6,7 @@ what it reads.
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -21,6 +22,7 @@ class Flag:
     value: str
     threshold: str
     details: str
+    article: str = ""
 
 
 @dataclass
@@ -168,37 +170,46 @@ def check_ai_change(case: CaseData) -> List[Flag]:
     ]
 
 
-def check_concentration(case: CaseData) -> List[Flag]:
-    flags: List[Flag] = []
+def check_concentration_publisher(case: CaseData) -> List[Flag]:
     ai = case.ai_current
-    if ai and ai.sum_ai > 0:
-        top = max(ai.publisher_rows, key=lambda row: row.ai)
-        share = top.ai / ai.sum_ai
-        if share > config.CONCENTRATION_PUBLISHER_SHARE:
-            flags.append(
-                Flag(
-                    config.CONCENTRATION_PUBLISHER,
-                    f"{top.affiliate} {pct(share, 0)} of AI",
-                    f"> {pct(config.CONCENTRATION_PUBLISHER_SHARE, 0)}",
-                    f"{top.affiliate} earns {top.ai:,} of {ai.sum_ai:,} AI commissions.",
-                )
-            )
+    if not ai or ai.sum_ai <= 0:
+        return []
+    top = max(ai.publisher_rows, key=lambda row: row.ai)
+    share = top.ai / ai.sum_ai
+    if share <= config.CONCENTRATION_PUBLISHER_SHARE:
+        return []
+    return [
+        Flag(
+            config.CONCENTRATION_PUBLISHER,
+            f"{top.affiliate} {pct(share, 0)} of AI",
+            f"> {pct(config.CONCENTRATION_PUBLISHER_SHARE, 0)}",
+            f"{top.affiliate} earns {top.ai:,} of {ai.sum_ai:,} AI commissions.",
+        )
+    ]
+
+
+def check_concentration_query(case: CaseData) -> List[Flag]:
     stats = query_stats(case.current, case.keys)
     client_total = sum(row["client_sessions"] for row in stats or [])
-    if stats and client_total > 0:
-        top_query = max(stats, key=lambda row: row["client_sessions"])
-        share = top_query["client_sessions"] / client_total
-        if share > config.CONCENTRATION_QUERY_SHARE:
-            flags.append(
-                Flag(
-                    config.CONCENTRATION_QUERY,
-                    f"\"{top_query['query']}\" {pct(share, 0)}",
-                    f"> {pct(config.CONCENTRATION_QUERY_SHARE, 0)}",
-                    f"Share of {case.client_name}'s attributed sessions from one query "
-                    f"({top_query['client_sessions']:.2f} of {client_total:.2f}), used as a proxy for its share of AI.",
-                )
-            )
-    return flags
+    if not stats or client_total <= 0:
+        return []
+    top_query = max(stats, key=lambda row: row["client_sessions"])
+    share = top_query["client_sessions"] / client_total
+    if share <= config.CONCENTRATION_QUERY_SHARE:
+        return []
+    return [
+        Flag(
+            config.CONCENTRATION_QUERY,
+            f"\"{top_query['query']}\" {pct(share, 0)}",
+            f"> {pct(config.CONCENTRATION_QUERY_SHARE, 0)}",
+            f"Share of {case.client_name}'s attributed sessions from one query "
+            f"({top_query['client_sessions']:.2f} of {client_total:.2f}), used as a proxy for its share of AI.",
+        )
+    ]
+
+
+def check_concentration(case: CaseData) -> List[Flag]:
+    return check_concentration_publisher(case) + check_concentration_query(case)
 
 
 def check_minimum_queries(case: CaseData) -> List[Flag]:
@@ -328,6 +339,43 @@ def check_repeat_articles(case: CaseData) -> List[Flag]:
     ]
 
 
+_LOCALE = re.compile(r"^[a-z]{2}([-_][a-z]{2})?$")
+
+
+def is_homepage(url: Optional[str]) -> bool:
+    """True for a site's home page: no path, or only locale / index segments ("/", "/en-us/", "/index.html").
+
+    The query string and fragment are ignored ("https://www.cbsnews.com/?googsrc=ai-uk" is the homepage).
+    """
+    if not url or not url.strip():
+        return False
+    parts = urlsplit(url.strip() if "//" in url else "//" + url.strip())
+    segments = [segment for segment in parts.path.lower().split("/") if segment]
+    return all(_LOCALE.match(segment) or segment in config.GAP_HOMEPAGE_SEGMENTS for segment in segments)
+
+
+def check_gap_homepage(case: CaseData) -> List[Flag]:
+    """One flag per gap analysis row whose article is a homepage: the publisher may be relevant, but the gap
+    analysis must show a specific article, so the row should be removed from it."""
+    flags = []
+    for rank, item in enumerate(case.current.get("citation_gap_analysis") or [], start=1):
+        url = item.get("article")
+        if not is_homepage(url):
+            continue
+        publisher = item.get("publisher") or urlsplit(url if "//" in url else "//" + url).netloc
+        flags.append(
+            Flag(
+                config.GAP_HOMEPAGE,
+                f"{publisher} homepage (row {rank})",
+                "homepage, not an article",
+                "The publisher may be relevant, but this row is its homepage, not a specific article: remove it from "
+                "the gap analysis.",
+                article=url.strip(),
+            )
+        )
+    return flags
+
+
 def market_shares(report: Dict) -> Dict[str, float]:
     """The report month's zero-click market share as fractions, by competitor."""
     by_period = report.get("competitor_affiliation_share_by_period") or []
@@ -392,34 +440,31 @@ def check_market_share(case: CaseData) -> List[Flag]:
     return check_market_share_dominant(case) + check_market_share_client(case)
 
 
-# About the report as a whole: the same for every brand the use case bills.
+# Two bots share these checks. The AI commissions bot (--bot ai) owns the checks computed from the client's AI
+# commissions; the sanity bot (--bot sanity) owns everything else, plus the agent's relevance review.
+#
+# Sanity bot, about the report as a whole: the same for every brand the use case bills.
 REPORT_CHECKS = [
     check_non_publisher_share,
     check_minimum_queries,
     check_top_up,
     check_repeat_articles,
+    check_gap_homepage,
     check_market_share_dominant,
 ]
-# About one billed client: its AI commissions (its own Partnerize payload), sessions and market share.
-CLIENT_CHECKS = [
-    check_ai_change,
-    check_concentration,
-    check_minimum_sessions,
-    check_zero_vs_last_click,
+# Sanity bot, about one billed client: its sessions and market share.
+SANITY_CLIENT_CHECKS = [
+    check_concentration_query,
     check_market_share_client,
 ]
-AUTOMATED_CHECKS = [
-    check_non_publisher_share,
+# AI commissions bot, about one billed client: its AI commissions (its own Partnerize payload).
+AI_CLIENT_CHECKS = [
     check_ai_change,
-    check_concentration,
-    check_minimum_queries,
+    check_concentration_publisher,
     check_minimum_sessions,
     check_zero_vs_last_click,
-    check_top_up,
-    check_repeat_articles,
-    check_market_share_dominant,
-    check_market_share_client,
 ]
+AUTOMATED_CHECKS = REPORT_CHECKS + AI_CLIENT_CHECKS + SANITY_CLIENT_CHECKS
 
 
 def run_checks(case: CaseData, checks=None) -> List[Flag]:
